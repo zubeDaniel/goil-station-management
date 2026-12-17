@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOrManager } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
 
 // Derive meter_amount_ghs from actual pump_meter_readings for the given
 // date, rather than trusting whatever the client sends. This field is the
@@ -112,8 +113,8 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
     if (start_date) query = query.gte('entry_date', start_date);
     if (end_date) query = query.lte('entry_date', end_date);
 
-    const { data, error } = await query;
-    if (error) return res.status(500).json({ error: error.message });
+    const { data, error } = await fetchAll(query);
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch sales book' });
@@ -140,7 +141,8 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
         return res.status(400).json({ error: `${field} must be a non-negative number` });
       }
     }
-    if (entry_date > new Date().toISOString().slice(0, 10)) {
+    if (!isRealDate(entry_date)) return res.status(400).json({ error: 'entry_date must be a valid date (YYYY-MM-DD)' });
+    if (entry_date > today()) {
       return res.status(400).json({ error: 'entry_date cannot be in the future' });
     }
 
@@ -177,7 +179,7 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
       if (error.code === '23505') {
         return res.status(409).json({ error: `A sales entry for ${entry_date} already exists — edit that entry instead of creating a new one.` });
       }
-      return res.status(500).json({ error: error.message });
+      return dbError(res, error);
     }
     res.status(201).json(data);
   } catch (err) {
@@ -232,7 +234,7 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to update sales entry' });
@@ -247,7 +249,7 @@ router.delete('/:id', authenticate, adminOrManager, async (req, res) => {
       .delete()
       .eq('id', req.params.id);
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json({ message: 'Sales entry deleted' });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete sales entry' });

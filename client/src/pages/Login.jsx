@@ -1,109 +1,69 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Eye, EyeSlash, Info, XCircle } from '@phosphor-icons/react'
 import { useAuth } from '../context/AuthContext'
-import { useNavigate } from 'react-router-dom'
+import { errorText } from '../lib/api'
+import { TextField, Field } from '../components/ui'
+import station from '../assets/station.webp'
+import stationSmall from '../assets/station-sm.webp'
+
+// The sky was cut out of the station photo, so these drift behind the real canopy.
+const CLOUDS = [
+  { '--w': '46%', '--t': '3%', '--o': .75, '--s': '150s', '--d': '-70s', '--rest': '90%' },
+  { '--w': '30%', '--t': '20%', '--o': .55, '--s': '210s', '--d': '-150s', '--rest': '190%' },
+  { '--w': '58%', '--t': '32%', '--o': .5, '--s': '260s', '--d': '-30s', '--rest': '20%' },
+  { '--w': '24%', '--t': '9%', '--o': .6, '--s': '180s', '--d': '-130s', '--rest': '260%' },
+]
 
 export default function Login() {
-  const { login } = useAuth()
-  const navigate = useNavigate()
+  const { login, notice } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [show, setShow] = useState(false)
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
-  const handleSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault()
     setError('')
-    setLoading(true)
+    setBusy(true)
     try {
-      const user = await login(email, password)
-      if (user.role === 'viewer') {
-        navigate('/meter')
-      } else {
-        navigate('/')
-      }
+      await login(email.trim(), password) // App sends each role to its own first page
     } catch (err) {
-      setError(err.response?.data?.error || 'Login failed. Check your credentials.')
+      if (alive.current) setError(errorText(err, 'Sign-in failed. Try again.'))
     } finally {
-      setLoading(false)
+      if (alive.current) setBusy(false)
     }
   }
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: 'var(--navy)',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: 16
-    }}>
-      <div style={{
-        background: 'var(--surface)',
-        borderRadius: 'var(--r-lg)',
-        padding: 36,
-        width: '100%',
-        maxWidth: 380,
-        boxShadow: 'var(--shadow-md)'
-      }}>
-        {/* Logo */}
-        <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:28 }}>
-          <div style={{ width:12, height:12, background:'var(--red)', borderRadius:'50%' }}></div>
-          <div>
-            <div style={{ fontSize:18, fontWeight:700, color:'var(--navy)' }}>GOIL Kuntunso</div>
-            <div style={{ fontSize:12, color:'var(--text-3)' }}>Station Management System</div>
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit}>
-          <div className="form-group" style={{ marginBottom:12 }}>
-            <label className="form-label">Email address</label>
-            <input
-              className="form-input"
-              type="email"
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              placeholder="your@email.com"
-              required
-              autoFocus
-            />
-          </div>
-
-          <div className="form-group" style={{ marginBottom:20 }}>
-            <label className="form-label">Password</label>
-            <input
-              className="form-input"
-              type="password"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              placeholder="••••••••"
-              required
-            />
-          </div>
-
-          {error && (
-            <div style={{
-              background: 'var(--red-subtle)',
-              border: '1px solid var(--red-border)',
-              borderRadius: 'var(--r-sm)',
-              padding: '10px 12px',
-              fontSize: 12,
-              color: 'var(--red)',
-              marginBottom: 16
-            }}>
-              {error}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            className="btn btn-danger"
-            style={{ width:'100%', justifyContent:'center', padding:'10px', fontSize:14 }}
-            disabled={loading}
-          >
-            {loading ? 'Signing in...' : 'Sign in'}
-          </button>
-        </form>
+    <div className="login">
+      <div className="scene" aria-hidden="true" style={{ '--photo': `url(${station})` }}>
+        {CLOUDS.map((c, i) => <i key={i} className="cloud" style={c} />)}
+        <img className="station" src={station} srcSet={`${stationSmall} 760w, ${station} 1280w`} sizes="(max-width: 820px) 100vw, 62vw" alt="" fetchPriority="high" />
+        <div className="glint" />
       </div>
+      <main className="gate">
+        <form onSubmit={submit}>
+          <h1>Kuntunso GOIL</h1>
+          <p>Sign in to the station books.</p>
+          {notice && !error && <div className="notice" style={{ margin: 0 }}><Info size={20} weight="fill" /><p>{notice}</p></div>}
+          <TextField label="Email" type="email" autoComplete="username" value={email} onChange={setEmail} required autoFocus />
+          <Field label="Password">
+            {p => (
+              <span className="reveal">
+                <input {...p} type={show ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required />
+                <button type="button" className="icon-btn" aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show} onClick={() => setShow(s => !s)}>
+                  {show ? <EyeSlash size={20} /> : <Eye size={20} />}
+                </button>
+              </span>
+            )}
+          </Field>
+          {error && <div className="notice bad" role="alert" style={{ margin: 0 }}><XCircle size={20} weight="fill" /><p>{error}</p></div>}
+          <button className={`btn btn-primary ${busy ? 'is-busy' : ''}`} disabled={busy}><span>{busy ? 'Signing in' : 'Sign in'}</span></button>
+        </form>
+      </main>
     </div>
   )
 }

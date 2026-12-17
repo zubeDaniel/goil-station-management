@@ -1,177 +1,181 @@
-import { Outlet, useNavigate, useLocation } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import {
+  Bank, CalendarCheck, Certificate, ChartBar, ClockCounterClockwise, Cylinder, DotsThree, FileXls, GasPump, Gauge, House, Key,
+  MagnifyingGlass, Receipt, SignOut, SlidersHorizontal, Tag, Truck, UserGear, UsersThree, Wallet,
+} from '@phosphor-icons/react'
 import { useAuth } from '../context/AuthContext'
-import { useRole } from '../hooks/useRole'
-import { useState } from 'react'
+import api, { errorText } from '../lib/api'
+import { initials } from '../lib/format'
+import { Modal, TextField } from './ui'
+import { useToast } from './Toast'
 
-const navItems = [
-  { section: 'Operations', items: [
-    { path: '/',           label: 'Dashboard',   mobileLabel: 'Home',     icon: 'ph-squares-four',    roles: ['admin','manager'] },
-    { path: '/meter',      label: 'Meter Book',  mobileLabel: 'Meter',    icon: 'ph-gauge',           roles: ['admin','manager','viewer'] },
-    { path: '/tank-stock', label: 'Tank Stock',  mobileLabel: 'Tanks',    icon: 'ph-cylinder',        roles: ['admin','manager'] },
-    { path: '/deliveries', label: 'Deliveries',  mobileLabel: 'Delivery', icon: 'ph-truck',           roles: ['admin','manager'] },
-    { path: '/creditors',  label: 'Creditors',   mobileLabel: 'Credit',   icon: 'ph-users-three',     roles: ['admin','manager'] },
-    { path: '/sales',      label: 'Sales Book',  mobileLabel: 'Sales',    icon: 'ph-receipt',         roles: ['admin','manager'] },
-    { path: '/banking',    label: 'Banking',     mobileLabel: 'Bank',     icon: 'ph-bank',            roles: ['admin','manager'] },
-    { path: '/expenses',   label: 'Expenses',    mobileLabel: 'Expense',  icon: 'ph-wallet',          roles: ['admin','manager'] },
-  ]},
-  { section: 'Compliance & Staff', items: [
-    { path: '/compliance', label: 'Compliance',  mobileLabel: 'Comply',   icon: 'ph-clipboard-text',  roles: ['admin','manager'] },
-    { path: '/shifts',     label: 'Shifts',      mobileLabel: 'Shifts',   icon: 'ph-calendar-check',  roles: ['admin','manager','viewer'] },
-  ]},
-  { section: 'Intelligence', items: [
-    { path: '/reports',    label: 'Reports',     mobileLabel: 'Reports',  icon: 'ph-chart-bar',       roles: ['admin','manager'] },
-  ]},
-  { section: 'Settings', items: [
-    { path: '/prices',     label: 'Price Settings', mobileLabel: 'Prices', icon: 'ph-tag',          roles: ['admin','manager'] },
-    { path: '/users',      label: 'Users',          mobileLabel: 'Users',  icon: 'ph-user-gear',    roles: ['admin','manager'] },
-    { path: '/import',     label: 'Import',         mobileLabel: 'Import', icon: 'ph-upload-simple',roles: ['admin','manager'] },
-    { path: '/setup',      label: 'Station Setup',  mobileLabel: 'Setup',  icon: 'ph-sliders',      roles: ['admin','manager'] },
-    { path: '/audit',      label: 'Audit Log',      mobileLabel: 'Audit',  icon: 'ph-shield-check', roles: ['admin'] },
-  ]},
+const STAFF = ['admin', 'manager']
+const ALL = ['admin', 'manager', 'viewer']
+// Grouped by when the work happens, in the order it is done each morning.
+const NAV = [
+  { title: 'Every morning', items: [
+    { path: '/', label: 'Home', icon: House, roles: STAFF, words: 'dashboard overview' },
+    { path: '/meter', label: 'Meter book', icon: Gauge, roles: ALL, words: 'pump readings litres rtt' },
+    { path: '/tank-stock', label: 'Tank stock', icon: Cylinder, roles: STAFF, words: 'dip closing variance' },
+    { path: '/creditors', label: 'Creditors', icon: UsersThree, roles: STAFF, words: 'credit sales payments statement merka' },
+    { path: '/sales', label: 'Sales book', icon: Receipt, roles: STAFF, words: 'cash momo coupons gocard lubricant' },
+    { path: '/banking', label: 'Banking', icon: Bank, roles: STAFF, words: 'deposits nib umb slips' },
+  ] },
+  { title: 'As it happens', items: [
+    { path: '/deliveries', label: 'Deliveries', icon: Truck, roles: STAFF, words: 'tanker waybill bol shortage' },
+    { path: '/expenses', label: 'Expenses', icon: Wallet, roles: STAFF, words: 'costs salaries receipts' },
+    { path: '/shifts', label: 'Shifts', icon: CalendarCheck, roles: ALL, words: 'attendants rota' },
+  ] },
+  { title: 'Looking back', items: [
+    { path: '/reports', label: 'Reports', icon: ChartBar, roles: STAFF, words: 'monthly pdf profit' },
+    { path: '/compliance', label: 'Certificates', icon: Certificate, roles: STAFF, words: 'compliance licence expiry' },
+    { path: '/audit', label: 'Change history', icon: ClockCounterClockwise, roles: ['admin'], words: 'audit log who changed' },
+  ] },
+  { title: 'Set up', items: [
+    { path: '/prices', label: 'Prices', icon: Tag, roles: STAFF, words: 'fuel price npa margin' },
+    { path: '/users', label: 'People', icon: UserGear, roles: STAFF, words: 'users accounts access password' },
+    { path: '/import', label: 'Import', icon: FileXls, roles: STAFF, words: 'excel spreadsheet' },
+    { path: '/setup', label: 'Station', icon: SlidersHorizontal, roles: STAFF, words: 'setup wizard attendants reset' },
+  ] },
 ]
+const TABS = ['/', '/meter', '/tank-stock', '/sales']
+const ROLE = { admin: 'Admin', manager: 'Manager', viewer: 'Attendant' }
+
+function GoTo({ items, onClose }) {
+  const [text, setText] = useState('')
+  const [at, setAt] = useState(0)
+  const navigate = useNavigate()
+  const found = useMemo(() => {
+    const q = text.trim().toLowerCase()
+    return items.filter(i => !q || `${i.label} ${i.words}`.toLowerCase().includes(q))
+  }, [items, text])
+  const onKey = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setAt(a => Math.min(a + 1, found.length - 1)) }
+    if (e.key === 'ArrowUp') { e.preventDefault(); setAt(a => Math.max(a - 1, 0)) }
+    if (e.key === 'Enter' && found[at]) { navigate(found[at].path); onClose() }
+  }
+  return (
+    <Modal title="Go to" onClose={onClose}>
+      <div className="goto">
+        <input autoFocus role="combobox" aria-expanded="true" aria-controls="goto-list" aria-label="Find a screen" aria-activedescendant={found[at] ? `goto-${at}` : undefined}
+          placeholder="Type a screen or a task, such as dip or slips" value={text} onChange={e => { setText(e.target.value); setAt(0) }} onKeyDown={onKey} />
+        <ul id="goto-list" role="listbox">
+          {found.map(({ path, label, icon: Icon }, i) => (
+            <li key={path} id={`goto-${i}`} role="option" aria-selected={i === at} onMouseMove={() => setAt(i)}>
+              <Link to={path} onClick={onClose} tabIndex={-1}><Icon size={20} />{label}</Link>
+            </li>
+          ))}
+        </ul>
+        {found.length === 0 && <p style={{ padding: 10 }}>No screen matches “{text}”.</p>}
+      </div>
+    </Modal>
+  )
+}
+
+function ChangePassword({ onClose }) {
+  const { showToast } = useToast()
+  const [form, setForm] = useState({ current: '', next: '', again: '' })
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const set = (k) => (v) => setForm(f => ({ ...f, [k]: v }))
+  const save = async (e) => {
+    e.preventDefault()
+    if (form.next !== form.again) { setError('The two new passwords are not the same.'); return }
+    setBusy(true); setError('')
+    try {
+      await api.post('/auth/password', { current_password: form.current, new_password: form.next })
+      showToast('success', 'Password changed')
+      onClose()
+    } catch (err) { setError(errorText(err)); setBusy(false) }
+  }
+  return (
+    <Modal title="Change password" size="sm" onClose={onClose}>
+      <form className="stack" onSubmit={save}>
+        <TextField label="Current password" type="password" autoComplete="current-password" required value={form.current} onChange={set('current')} />
+        <TextField label="New password" type="password" autoComplete="new-password" required minLength={8} hint="At least 8 characters, with letters and numbers" value={form.next} onChange={set('next')} />
+        <TextField label="New password again" type="password" autoComplete="new-password" required value={form.again} onChange={set('again')} error={error} />
+        <button className="btn btn-primary" disabled={busy}>{busy ? 'Changing' : 'Change password'}</button>
+      </form>
+    </Modal>
+  )
+}
 
 export default function Layout() {
   const { user, logout } = useAuth()
-  const { role } = useRole()
-  const navigate = useNavigate()
-  const location = useLocation()
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const { pathname } = useLocation()
+  const [open, setOpen] = useState(null) // 'goto' | 'menu' | 'password'
+  const main = useRef(null)
+  const menuRef = useRef(null)
+  const groups = NAV.map(g => ({ ...g, items: g.items.filter(i => i.roles.includes(user.role)) })).filter(g => g.items.length)
+  const items = groups.flatMap(g => g.items)
+  const here = items.find(i => i.path === pathname)
+  const close = useCallback(() => setOpen(null), [])
 
-  const handleLogout = async () => {
-    await logout()
-    navigate('/login')
-  }
+  useEffect(() => {
+    main.current?.scrollTo(0, 0)
+    document.title = here ? `${here.label}, Kuntunso GOIL` : 'Kuntunso GOIL station'
+  }, [pathname, here])
 
-  const initials = user?.name?.split(' ').map(w => w[0]).join('').slice(0,2).toUpperCase()
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOpen(o => (o === 'goto' ? null : 'goto')) }
+      if (e.key === 'Escape') setOpen(o => (o === 'menu' ? null : o))
+    }
+    const onDown = (e) => { if (!menuRef.current?.contains(e.target)) setOpen(o => (o === 'menu' ? null : o)) }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onDown)
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('pointerdown', onDown) }
+  }, [])
 
+  const tabs = TABS.map(p => items.find(i => i.path === p)).filter(Boolean)
+  const short = items.length <= 3
   return (
-    <>
-    <div style={{ display:'flex', height:'100vh', overflow:'hidden', background:'var(--bg)' }}>
-
-      {/* Sidebar */}
-      <div className="sidebar" style={{
-        width: 'var(--sidebar-w)',
-        background: 'var(--sidebar-bg)',
-        flexDirection: 'column',
-        flexShrink: 0,
-        overflowY: 'auto',
-      }}>
-        {/* Brand */}
-        <div style={{ padding:'20px 16px 18px', borderBottom:'1px solid var(--sidebar-border)' }}>
-          <div style={{ display:'flex', alignItems:'center', gap:8, fontSize:15, fontWeight:700, color:'#fff' }}>
-            <div style={{ width:8, height:8, background:'var(--red)', borderRadius:'50%' }}></div>
-            GOIL Kuntunso
-          </div>
-          <div style={{ fontSize:11, color:'var(--sidebar-text)', marginTop:3, paddingLeft:16 }}>
-            Station Management
-          </div>
-        </div>
-
-        {/* Nav */}
-        {navItems.map(group => {
-          const visibleItems = group.items.filter(item => item.roles.includes(role))
-          if (!visibleItems.length) return null
-          return (
-            <div key={group.section}>
-              <div style={{ padding:'20px 16px 6px', fontSize:10, fontWeight:600, color:'rgba(255,255,255,0.28)', textTransform:'uppercase', letterSpacing:1 }}>
-                {group.section}
-              </div>
-              {visibleItems.map(item => {
-                const active = location.pathname === item.path
-                return (
-                  <div
-                    key={item.path}
-                    onClick={() => navigate(item.path)}
-                    style={{
-                      display:'flex', alignItems:'center', gap:9,
-                      padding:'8px 12px', margin:'1px 8px',
-                      borderRadius:'var(--r-sm)',
-                      color: active ? '#fff' : 'var(--sidebar-text)',
-                      background: active ? 'var(--sidebar-active)' : 'transparent',
-                      fontWeight: active ? 500 : 400,
-                      fontSize:13, cursor:'pointer',
-                      transition:'background 0.12s',
-                    }}
-                    onMouseEnter={e => { if (!active) e.currentTarget.style.background = 'var(--sidebar-hover)' }}
-                    onMouseLeave={e => { if (!active) e.currentTarget.style.background = 'transparent' }}
-                  >
-                    <i className={`ph ${item.icon}`} style={{ fontSize:16, flexShrink:0 }}></i>
-                    <span>{item.label}</span>
-                  </div>
-                )
-              })}
-            </div>
-          )
-        })}
-
-        <div style={{ flex:1 }}></div>
-
-        {/* User */}
-        <div style={{ padding:'12px 16px 16px', borderTop:'1px solid var(--sidebar-border)', display:'flex', alignItems:'center', gap:10 }}>
-          <div style={{ width:32, height:32, background:'var(--navy-mid)', borderRadius:'50%', display:'flex', alignItems:'center', justifyContent:'center', fontSize:12, fontWeight:600, color:'#fff', flexShrink:0 }}>
-            {initials}
-          </div>
-          <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:12, fontWeight:500, color:'rgba(255,255,255,0.85)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
-              {user?.name}
-            </div>
-            <div style={{ fontSize:10, color:'var(--sidebar-text)', marginTop:1, textTransform:'capitalize' }}>
-              {user?.role}
-            </div>
-          </div>
-          <button onClick={handleLogout} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--sidebar-text)', fontSize:16, padding:4 }} title="Logout">
-            <i className="ph ph-sign-out"></i>
+    <div className="shell">
+      <header className="canopy">
+        <GasPump size={24} weight="fill" aria-hidden="true" />
+        <Link className="brand" to={user.role === 'viewer' ? '/meter' : '/'}>Kuntunso GOIL</Link>
+        <div className="canopy-right">
+          <button className="canopy-btn" onClick={() => setOpen('goto')} aria-label="Go to a screen">
+            <MagnifyingGlass size={18} weight="bold" /><span className="wide">Go to</span><kbd className="wide">Ctrl K</kbd>
           </button>
-        </div>
-      </div>
-
-      {/* Main */}
-      <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', minWidth:0 }}>
-        {/* Topbar */}
-        <div style={{ height:'var(--topbar-h)', background:'var(--surface)', borderBottom:'1px solid var(--border)', display:'flex', alignItems:'center', justifyContent:'space-between', padding:'0 24px', flexShrink:0 }}>
-          <div style={{ fontSize:15, fontWeight:600, color:'var(--navy)' }}>
-            {navItems.flatMap(g => g.items).find(i => i.path === location.pathname)?.label || 'Dashboard'}
-          </div>
-          <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-            <div style={{ fontSize:12, color:'var(--text-3)', padding:'4px 10px', background:'var(--surface-2)', border:'1px solid var(--border)', borderRadius:20 }}>
-              {new Date().toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short', year:'numeric' })}
-            </div>
-            <div style={{ display:'flex', alignItems:'center', gap:8, padding:'4px 10px 4px 4px', background:'var(--navy-light)', border:'1px solid var(--navy-border)', borderRadius:20, fontSize:12, fontWeight:500, color:'var(--navy)' }}>
-              <div style={{ width:20, height:20, background:'var(--navy)', borderRadius:'50%', display:'flex', alignItems:'center', justifyContent:'center', fontSize:10, fontWeight:600, color:'#fff' }}>
-                {initials}
+          <div ref={menuRef}>
+            <button className="canopy-btn who" aria-expanded={open === 'menu'} aria-haspopup="true" aria-label={`Account: ${user.name}`} onClick={() => setOpen(o => (o === 'menu' ? null : 'menu'))}>
+              <span className="wide">{user.name}</span><span className="avatar" aria-hidden="true">{initials(user.name)}</span>
+            </button>
+            {open === 'menu' && (
+              <div className="menu">
+                <div><strong>{user.name}</strong><p>{ROLE[user.role]}</p></div>
+                <button onClick={() => setOpen('password')}><Key size={18} /> Change password</button>
+                <button onClick={() => logout()}><SignOut size={18} /> Sign out</button>
               </div>
-              <span style={{ textTransform:'capitalize' }}>{user?.role}</span>
-            </div>
+            )}
           </div>
         </div>
+      </header>
 
-        {/* Content */}
-        <div className="app-content" style={{ flex:1, overflowY:'auto', padding:24 }}>
-          <Outlet />
-        </div>
-      </div>
+      <nav className="nav" aria-label="Screens">
+        {groups.map(g => (
+          <div key={g.title}>
+            <h2>{g.title}</h2>
+            {g.items.map(({ path, label, icon: Icon }) => (
+              <NavLink key={path} to={path} end><Icon size={19} aria-hidden="true" />{label}</NavLink>
+            ))}
+          </div>
+        ))}
+      </nav>
+
+      <main className="main" ref={main} id="main"><Outlet /></main>
+
+      <nav className={`tabbar ${short ? 'is-short' : ''}`} aria-label="Main screens">
+        {(short ? items : tabs).map(({ path, label, icon: Icon }) => (
+          <NavLink key={path} to={path} end><Icon size={22} aria-hidden="true" />{label}</NavLink>
+        ))}
+        {!short && <button onClick={() => setOpen('goto')}><DotsThree size={22} weight="bold" aria-hidden="true" />More</button>}
+      </nav>
+
+      {open === 'goto' && <GoTo items={items} onClose={close} />}
+      {open === 'password' && <ChangePassword onClose={close} />}
     </div>
-
-    {/* Mobile bottom nav — hidden above 767px via CSS */}
-    <nav className="mobile-bottom-nav">
-      <div className="mobile-nav-scroll">
-        {navItems.flatMap(g => g.items)
-          .filter(item => item.roles.includes(role))
-          .map(item => {
-            const active = location.pathname === item.path
-            return (
-              <div
-                key={item.path}
-                className={`mobile-nav-tab ${active ? 'active' : ''}`}
-                onClick={() => navigate(item.path)}
-              >
-                <i className={`ph ${item.icon}`}></i>
-                <span>{item.mobileLabel || item.label}</span>
-              </div>
-            )
-          })}
-      </div>
-    </nav>
-    </>
   )
 }

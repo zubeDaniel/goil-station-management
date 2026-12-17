@@ -1,54 +1,76 @@
-import { createContext, useContext, useEffect, useState } from 'react'
-import api from '../lib/api'
+import { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react'
+import api, { session, SIGNED_OUT } from '../lib/api'
 
 const AuthContext = createContext(null)
 
-export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null)
-  const [loading, setLoading] = useState(true)
-  useEffect(() => {
-    try {
-      const token = localStorage.getItem('goil_token')
-      const savedUser = localStorage.getItem('goil_user')
-      if (token && savedUser) {
-        setUser(JSON.parse(savedUser))
-      }
-    } catch (err) {
-      localStorage.removeItem('goil_token')
-      localStorage.removeItem('goil_user')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+// Accounts are used on shared phones. An hour with nobody touching the app ends
+// the session: the same length a session used to last whether in use or not.
+const IDLE_MS = 60 * 60 * 1000
 
-  const login = async (email, password) => {
-    const { data } = await api.post('/auth/login', { email, password })
-    localStorage.setItem('goil_token', data.token)
-    localStorage.setItem('goil_user', JSON.stringify(data.user))
-    setUser(data.user)
-    return data.user
-  }
-
-  const logout = async () => {
-    try {
-      // Short timeout specifically for logout — this should feel
-      // near-instant. The global 15s default (see lib/api.js) is fine for
-      // normal requests, but a user clicking logout shouldn't wait that
-      // long to see something happen, even on a bad connection.
-      await api.post('/auth/logout', {}, { timeout: 4000 })
-    } catch (_) {}
-    localStorage.removeItem('goil_token')
-    localStorage.removeItem('goil_user')
-    setUser(null)
-  }
-
-  return (
-    <AuthContext.Provider value={{ user, login, logout, loading }}>
-      {children}
-    </AuthContext.Provider>
-  )
+const restore = () => {
+  if (!session.token()) return null
+  const seen = session.lastSeen()
+  if (seen && Date.now() - seen > IDLE_MS) { session.clear(); return null }
+  return session.user()
 }
 
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(restore)
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    const ended = () => { setNotice('Your session ended. Sign in to carry on.'); setUser(null) }
+    // Signing out in one tab signs out the others.
+    const other = (e) => { if (e.key === 'goil_token' && !e.newValue) setUser(null) }
+    window.addEventListener(SIGNED_OUT, ended)
+    window.addEventListener('storage', other)
+    return () => { window.removeEventListener(SIGNED_OUT, ended); window.removeEventListener('storage', other) }
+  }, [])
+
+  const login = useCallback(async (email, password) => {
+    const { data } = await api.post('/auth/login', { email, password })
+    session.save(data)
+    session.touch()
+    setNotice('')
+    setUser(data.user)
+    return data.user
+  }, [])
+
+  const logout = useCallback(async (message = '') => {
+    // Sign-out should feel instant even on a bad connection, so the server gets
+    // four seconds to revoke the session before this device forgets it anyway.
+    try { await api.post('/auth/logout', {}, { timeout: 4000 }) } catch { /* signed out here regardless */ }
+    session.clear()
+    setNotice(message)
+    setUser(null)
+  }, [])
+
+  useEffect(() => {
+    if (!user) return undefined
+    let last = 0
+    const active = () => { if (Date.now() - last > 15000) { last = Date.now(); session.touch() } }
+    active()
+    const check = () => {
+      const seen = session.lastSeen()
+      if (seen && Date.now() - seen > IDLE_MS) logout('You were signed out after an hour without activity.')
+    }
+    const events = ['pointerdown', 'keydown', 'scroll']
+    events.forEach(e => window.addEventListener(e, active, { passive: true, capture: true }))
+    const onShow = () => { if (document.visibilityState === 'visible') check() }
+    document.addEventListener('visibilitychange', onShow)
+    const id = setInterval(check, 30000)
+    return () => {
+      events.forEach(e => window.removeEventListener(e, active, { capture: true }))
+      document.removeEventListener('visibilitychange', onShow)
+      clearInterval(id)
+    }
+  }, [user, logout])
+
+  const value = useMemo(() => ({ user, login, logout, notice }), [user, login, logout, notice])
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
   return useContext(AuthContext)
 }

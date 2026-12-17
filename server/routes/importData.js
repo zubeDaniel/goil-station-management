@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOrManager } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
 
 // GET /api/import/log
 router.get('/log', authenticate, adminOrManager, async (req, res) => {
@@ -10,7 +11,7 @@ router.get('/log', authenticate, adminOrManager, async (req, res) => {
       .from('import_log')
       .select('*, users(name)')
       .order('imported_at', { ascending: false });
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch import log' });
@@ -68,6 +69,10 @@ router.post('/execute', authenticate, adminOrManager, async (req, res) => {
       return res.status(400).json({ error: 'filename, rows_imported, and rows_skipped are required' });
     }
 
+    for (const n of [rows_imported, rows_skipped]) {
+      if (!Number.isInteger(n) || n < 0) return res.status(400).json({ error: 'rows_imported and rows_skipped must be whole numbers' });
+    }
+
     const status = rows_imported === 0 && rows_skipped > 0
       ? 'failed'
       : rows_skipped > 0
@@ -78,17 +83,17 @@ router.post('/execute', authenticate, adminOrManager, async (req, res) => {
       .from('import_log')
       .insert({
         import_type: import_type === 'daily' ? 'daily' : 'historical',
-        filename,
+        filename: text(filename, 200),
         imported_by: req.user.id,
         rows_imported,
         rows_skipped,
-        warnings: warnings || [],
+        warnings: (Array.isArray(warnings) ? warnings : []).slice(0, 50).map(w => text(w, 300)),
         status
       })
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.status(201).json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to log import' });

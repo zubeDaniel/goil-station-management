@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOnly, adminOrManager } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
 
 // Helper: get setup row id. Takes the per-request client explicitly —
 // this is a module-level function, not a route handler, so it has no
@@ -27,7 +28,7 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
       .from('station_setup')
       .select('*')
       .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch setup' });
@@ -48,7 +49,10 @@ router.put('/', authenticate, adminOrManager, async (req, res) => {
     // meter.js/deliveries.js/sales.js/tankstock.js for the same pattern;
     // this field was previously the one date input in the app with no
     // validation at all, client or server.
-    if (system_start_date && system_start_date > new Date().toISOString().slice(0, 10)) {
+    if (dealer_margin_per_litre !== undefined && (dealer_margin_per_litre === '' || !Number.isFinite(Number(dealer_margin_per_litre)) || Number(dealer_margin_per_litre) < 0 || Number(dealer_margin_per_litre) > 100)) {
+      return res.status(400).json({ error: 'The dealer margin must be a number of cedis per litre.' });
+    }
+    if (system_start_date && (!isRealDate(system_start_date) || system_start_date > today())) {
       return res.status(400).json({ error: 'system_start_date cannot be in the future' });
     }
 
@@ -75,11 +79,11 @@ router.put('/', authenticate, adminOrManager, async (req, res) => {
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     console.error('Setup update error:', err.message);
-    res.status(500).json({ error: err.message || 'Failed to update setup' });
+    res.status(500).json({ error: 'Failed to update setup' });
   }
 });
 
@@ -116,11 +120,20 @@ router.post('/reset/soft', authenticate, adminOnly, async (req, res) => {
       .from('attendants')
       .delete()
       .neq('id', '00000000-0000-0000-0000-000000000000');
-    if (attendantsErr) failures.push(`attendants: ${attendantsErr.message}`);
+    if (attendantsErr && attendantsErr.code === '23503') {
+      // Attendants named on past readings or shifts can't be deleted without losing
+      // that history, so this always failed on a live station, after the prices had
+      // already been wiped. Retire them instead: same effect on every screen.
+      const { error: retireErr } = await req.supabaseAdmin
+        .from('attendants')
+        .update({ is_active: false, deactivated_at: new Date().toISOString() })
+        .eq('is_active', true);
+      if (retireErr) failures.push(`attendants: ${retireErr.message}`);
+    } else if (attendantsErr) failures.push(`attendants: ${attendantsErr.message}`);
 
     if (failures.length > 0) {
       console.error('Soft reset partial failure:', failures);
-      return res.status(500).json({ error: 'Soft reset partially failed', details: failures });
+      return res.status(500).json({ error: `Soft reset did not finish. Not cleared: ${failures.map(f => f.split(':')[0]).join(', ')}.` });
     }
 
     res.json({ message: 'Soft reset complete. Operational data preserved. Audit log untouched.' });
@@ -180,7 +193,7 @@ router.post('/reset/full', authenticate, adminOnly, async (req, res) => {
 
     if (failures.length > 0) {
       console.error('Full reset partial failure:', failures);
-      return res.status(500).json({ error: 'Full reset partially failed', details: failures });
+      return res.status(500).json({ error: `Full reset did not finish. Not cleared: ${failures.map(f => f.split(':')[0]).join(', ')}.` });
     }
 
     res.json({ message: 'Full reset complete. Audit log untouched.' });
