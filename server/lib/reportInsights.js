@@ -60,6 +60,33 @@ function expenseMix(expenses) {
   return Object.entries(map).map(([category, amount]) => ({ category, amount, share_pct: pct(amount, total) })).sort((a, b) => b.amount - a.amount);
 }
 
+// Who worked the pumps. Days count dates worked, however many nozzles were read that day.
+function attendantTotals(meter, attendants) {
+  const names = new Map(attendants.map(a => [a.id, a.name]));
+  const map = new Map();
+  meter.forEach(r => {
+    if (!r.attendant_id) return;
+    const a = map.get(r.attendant_id) || { name: names.get(r.attendant_id) || 'Unknown attendant', dates: new Set(), sxp: 0, dxp: 0, revenue: 0, rtt: 0 };
+    a[r.fuel_type === 'SXP' ? 'sxp' : 'dxp'] += num(r.litres_sold);
+    a.revenue += netOfRtt(r);
+    a.rtt += num(r.rtt_litres);
+    if (num(r.litres_sold) > 0) a.dates.add(r.reading_date);
+    map.set(r.attendant_id, a);
+  });
+  return [...map.values()]
+    .map(({ dates, ...a }) => ({ ...a, litres: a.sxp + a.dxp, days: dates.size }))
+    .sort((a, b) => b.litres - a.litres);
+}
+
+// The little of last month the report sets beside this one.
+function monthOutline({ meter, sales, expenses }) {
+  return {
+    daily: dailyRows(meter, 0).map(({ date, litres, revenue }) => ({ date, litres, revenue })),
+    channels: channelMix(sales),
+    expenses: expenseMix(expenses),
+  };
+}
+
 // Tank level at each closing dip, with deliveries, so a low point or a sudden drop is visible.
 function tankHistory(tankStock, deliveries) {
   return TANKS.map(t => {
@@ -98,7 +125,7 @@ function compareMonths({ current, previous, currentDays, previousDays, salesBook
   return { available: true, basis: perDay ? 'per_day' : 'total', current_days: currentDays, previous_days: previousDays, metrics };
 }
 
-function buildInsights({ meter, sales, expenses, tankStock, deliveries, margin, isCurrentMonth, daysInMonth }) {
+function buildInsights({ meter, sales, expenses, tankStock, deliveries, margin, isCurrentMonth, daysInMonth, attendants = [] }) {
   const daily = dailyRows(meter, margin);
   const trading = daily.filter(d => d.litres > 0);
   const litres = sumBy(trading, 'litres');
@@ -115,6 +142,7 @@ function buildInsights({ meter, sales, expenses, tankStock, deliveries, margin, 
       : null,
     weekday: weekdayPattern(daily),
     pumps: pumpShares(meter),
+    attendants: attendantTotals(meter, attendants),
     channels: channelMix(sales),
     expenses: expenseMix(expenses),
     tanks: tankHistory(tankStock, deliveries),
@@ -122,4 +150,4 @@ function buildInsights({ meter, sales, expenses, tankStock, deliveries, margin, 
   };
 }
 
-module.exports = { buildInsights, compareMonths };
+module.exports = { buildInsights, compareMonths, monthOutline };

@@ -137,7 +137,6 @@ ul { list-style: none; }
 .seg a { display: inline-flex; align-items: center; text-decoration: none; }
 .seg button:hover, .seg a:hover { color: var(--ink); }
 .seg button[aria-pressed='true'], .seg button[aria-selected='true'], .seg a[aria-current] { background: var(--charcoal); color: #fff; }
-.seg.parts { margin-bottom: var(--gap); }
 
 .month-picker { display: flex; align-items: center; background: var(--sheet); border-radius: var(--r); border: 1px solid var(--line-strong); height: 38px; }
 .month-picker label { position: relative; min-width: 136px; text-align: center; font-weight: 600; cursor: pointer; }
@@ -391,7 +390,6 @@ td strong { font-weight: 680; }
   .tabbar a, .tabbar button { display: grid; justify-items: center; align-content: center; gap: 2px; min-height: 56px; color: var(--ink-2); text-decoration: none; font-size: .84rem; font-weight: 550; }
   .tabbar a.active { color: var(--canopy); box-shadow: inset 0 3px 0 var(--orange); }
   .figures.is-four { grid-template-columns: 1fr 1fr; }
-  .seg.parts { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .seg.parts a { min-height: 40px; }
   .modal { margin-bottom: 12px; } .modal-body { padding-inline: 18px; } .modal header { padding-left: 18px; } .modal footer { padding-inline: 18px; flex-wrap: wrap; }
   .tanks { gap: 16px; } .books td:last-child { width: 76px; } .books .old { display: none; }
   .toolbar .field { width: auto; flex: 1 1 140px; } .toolbar .covers { width: 100%; min-height: 0; }

@@ -30,7 +30,8 @@ export const attention = (r) => (r.flags || []).map(f => ({
   section: SECTIONS.find(s => new RegExp(`see ${s.title}\\b`, 'i').test(f.message))?.key,
 }))
 
-export const headlines = (r) => (r.section9_headlines || []).map(h => {
+// A line that only says there is too little to go on did not stand out.
+export const headlines = (r) => (r.section9_headlines || []).filter(h => !/no earlier months|too little to judge/.test(h.text)).map(h => {
   const text = tidy(h.text), at = text.indexOf(': ')
   const rest = at > 0 ? text.slice(at + 2) : ''
   return { tone: TONE[h.tone] || 'info', title: at > 0 ? text.slice(0, at) : text, text: rest && rest[0].toUpperCase() + rest.slice(1) }
@@ -105,7 +106,7 @@ export function priceMarks(r) {
   return Object.entries(days).map(([date, list]) => ({ date, label: list.map(p => `${FUEL[p.fuel_type]} ${money(p.price)}`).join(', ') }))
 }
 
-export const weeks = (r) => (r.section8_volume_averages?.weeks || []).filter(w => w.days_with_data > 0).map(w => ({
+export const weeks = (r) => (r.section8_volume_averages?.weeks || []).map(w => ({
   label: w.label.replace('Days ', ''), days: w.days_with_data, sxp: w.sxp_total, dxp: w.dxp_total, total: w.combined_total, perDay: w.combined_litres_per_reported_day,
 }))
 

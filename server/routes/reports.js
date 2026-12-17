@@ -5,7 +5,7 @@ const router = express.Router();
 const { authenticate, adminOrManager } = require('../middleware/auth');
 const { dbError, fetchAll } = require('../lib/db');
 const { num, sumBy, pct, netOfRtt } = require('../lib/station');
-const { buildInsights, compareMonths } = require('../lib/reportInsights');
+const { buildInsights, compareMonths, monthOutline } = require('../lib/reportInsights');
 
 // ── Report assembly — single source of truth ─────────────────────
 // Previously this logic existed in three places: this file (Section 5
@@ -1173,7 +1173,7 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
       loadFrozen(req.supabaseAdmin, prevMonth),
     ]);
 
-    const [current, previous, creditorsRes, complianceRes, deliveriesRes, paymentsRes, postCreditsRes, postPaymentsRes, priceRes, ...olderTrend] = await Promise.all([
+    const [current, previous, creditorsRes, complianceRes, deliveriesRes, paymentsRes, postCreditsRes, postPaymentsRes, priceRes, attendantsRes, ...olderTrend] = await Promise.all([
       assembleReport(req.supabaseAdmin, month, frozen),
       assembleReport(req.supabaseAdmin, prevMonth, frozenPrev),
       // creditors / compliance_certificates / creditor_payments all carry deleted_at — filtered.
@@ -1187,7 +1187,7 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
       // belongs to the same month as the tank row that counts it.
       req.supabaseAdmin.from('tanker_deliveries').select('delivery_date, fuel_type, tank_id, bol_number, truck_registration, expected_litres, actual_litres, shortage_litres').gte('delivery_date', startDate).lte('delivery_date', endDate).order('delivery_date', { ascending: true }),
       // Payments are not part of the one-day entry lag (only meter / sales / credit_sales are).
-      req.supabaseAdmin.from('creditor_payments').select('creditor_id, payment_date, amount_ghs').gte('payment_date', startDate).lte('payment_date', endDate).is('deleted_at', null),
+      req.supabaseAdmin.from('creditor_payments').select('creditor_id, payment_date, amount_ghs, payment_method, reference').gte('payment_date', startDate).lte('payment_date', endDate).is('deleted_at', null).order('payment_date', { ascending: true }),
       // Everything recorded AFTER the month, to rebuild the month-end creditor balance
       // from today's balance. credit_sales rides the one-day lag, payments do not.
       fetchAll(req.supabaseAdmin.from('credit_sales').select('id, creditor_id, total_amount_ghs').gt('sale_date', shiftDateForward(endDate)).is('deleted_at', null)),
@@ -1195,6 +1195,8 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
       // fuel_prices is the approved price history (small table), read up to month-end so a row inside the month can be
       // compared with the price in force before it; select('*') so this still works if effective_time is absent.
       req.supabaseAdmin.from('fuel_prices').select('*').lte('effective_date', endDate).order('effective_date', { ascending: true }),
+      // Inactive attendants stay in: they may have worked this month.
+      req.supabaseAdmin.from('attendants').select('id, name'),
       ...olderMonths.map(m => getMonthlyFuelRevenue(req.supabaseAdmin, m)),
     ]);
     const trendResults = [
@@ -1234,10 +1236,13 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
       currentDays: daysOf(current), previousDays: daysOf(previous),
       salesBookComparable, isCurrentMonth,
     });
+    const creditorName = new Map((creditorsRes.data || []).map(c => [c.id, c.name]));
+    const creditorPayments = (paymentsRes.data || []).map(p => ({ ...p, name: creditorName.get(p.creditor_id) || 'Unknown creditor' }));
     const insights = buildInsights({
       meter: current.section1_fuel_sales, sales: current.section2_sales_book, expenses: current.expenses_detail,
       tankStock: current.section6_stock_movement, deliveries: deliveriesRes.data || [],
       margin: current.dealer_margin_per_litre, isCurrentMonth, daysInMonth: daysInMonthOf(month),
+      attendants: attendantsRes.data || [],
     });
     const flags = computeFlags({
       current, comparison,
@@ -1271,7 +1276,9 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
         has_data: previous.has_data,
         section5_consolidated: previous.section5_consolidated,
         sales_book_comparable: salesBookComparable,
+        ...monthOutline({ meter: previous.section1_fuel_sales, sales: previous.section2_sales_book, expenses: previous.expenses_detail }),
       },
+      creditor_payments: creditorPayments,
       month_frozen: !!frozen,
       is_current_month: isCurrentMonth,
       comparison,
