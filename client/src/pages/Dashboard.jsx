@@ -1,323 +1,216 @@
-import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
+import { useEffect, useId } from 'react'
+import { Link } from 'react-router-dom'
+import { CheckCircle, Warning, WarningOctagon, Info } from '@phosphor-icons/react'
 import api from '../lib/api'
+import { useAuth } from '../context/AuthContext'
+import { useData } from '../hooks/useData'
+import { Load, Page, Sheet, Variance } from '../components/ui'
+import { DayBars } from '../components/charts'
+import { addDays, dayLong, dayMonth, dayShort, dayYear, monthName, today } from '../lib/dates'
+import { ghs, litres, money, num, percent } from '../lib/format'
+
+const BOOKS = [
+  { key: 'meter', label: 'Meter book', path: '/meter' },
+  { key: 'tank', label: 'Tank dip', path: '/tank-stock' },
+  { key: 'sales', label: 'Sales book', path: '/sales' },
+  { key: 'banking', label: 'Banking', path: '/banking' },
+]
+
+const ACTIVITY = {
+  pump_meter_readings: 'a meter reading', tank_stock: 'a tank dip', credit_sales: 'a credit sale', creditor_payments: 'a creditor payment', creditors: 'a creditor',
+  sales_book: 'a sales book day', banking: 'a banking day', expenses: 'an expense', compliance_certificates: 'a certificate', shifts: 'a shift',
+  tanker_deliveries: 'a delivery', fuel_prices: 'a fuel price', station_setup: 'the station settings', attendants: 'an attendant', price_update_suggestions: 'a price suggestion',
+}
+const DID = { INSERT: 'added', UPDATE: 'changed', DELETE: 'removed' }
+
+// The readout on the pump itself: amount on top, litres under it, grades below.
+function PumpReadout({ data }) {
+  const { latest, prices } = data
+  return (
+    <section className="pump" aria-label="Latest trading day">
+      <h2>{latest ? dayLong(latest.date) : 'No trading days yet'}</h2>
+      <p>{latest ? `The latest day in the books, entered on ${dayShort(latest.entry_date)}` : 'Figures appear here once the first meter readings are saved.'}</p>
+      <div className="window lead"><span>Sales</span><output>{money(latest?.revenue ?? 0)}<small>GHS</small></output></div>
+      <div className="window"><span>Volume</span><output>{money(latest?.litres ?? 0)}<small>litres</small></output></div>
+      <div className="window"><span>Dealer margin</span><output>{money(latest?.earnings ?? 0)}<small>GHS</small></output></div>
+      <div className="grades">
+        {[['SXP', 'Super', 'var(--sxp)', latest?.sxp], ['DXP', 'Diesel', '#4C8DDB', latest?.dxp]].map(([f, name, c, l]) => (
+          <div key={f} style={{ '--c': c }}>
+            <span>{name}</span><b>{litres(l ?? 0)}</b>
+            <span>{prices[f] ? `${money(prices[f].price)} per litre today` : 'No price set'}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+// Two weeks of entries. A dashed square is a day nobody has filled in yet.
+function TodaysBooks({ data }) {
+  const log = data.entry_log
+  const last = log[log.length - 1]
+  const cutoff = log.length - 7
+  return (
+    <Sheet title="Today’s books" note={`Filled squares are done. Entries made today cover ${dayShort(addDays(data.today, -1))}.`}>
+      <table className="books">
+        <thead><tr><td /><>{log.map((d, i) => <th key={d.date} className={i < cutoff ? 'old' : ''} scope="col"><span className="sr-only">{dayShort(d.date)}</span><span aria-hidden="true">{d.date.slice(8).replace(/^0/, '')}</span></th>)}</><td /></tr></thead>
+        <tbody>
+          {BOOKS.map(b => (
+            <tr key={b.key}>
+              <th scope="row">{b.label}</th>
+              {log.map((d, i) => (
+                <td key={d.date} className={i < cutoff ? 'old' : ''}>
+                  {d[b.key]
+                    ? <span className="cell done" title={`${b.label}, ${dayShort(d.date)}: done`}><span className="sr-only">done</span></span>
+                    : <Link className="cell todo" to={`${b.path}?date=${d.date}`} title={`${b.label}, ${dayShort(d.date)}: not entered`}><span className="sr-only">not entered, open</span></Link>}
+                </td>
+              ))}
+              <td>{last?.[b.key]
+                ? <span className="done-note"><CheckCircle size={18} weight="fill" />Done</span>
+                : <Link className="btn btn-sm" to={b.path}>Enter</Link>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Sheet>
+  )
+}
+
+// An underground tank seen from the side, filled to the last dip.
+function Tank({ tank }) {
+  const id = useId()
+  const color = tank.fuel_type === 'SXP' ? 'var(--sxp)' : 'var(--dxp)'
+  const share = tank.level === null ? 0 : Math.min(tank.level / tank.capacity, 1)
+  const H = 92, top = 4 + (H - 8) * (1 - share)
+  const low = tank.days_left !== null && tank.days_left < 3
+  return (
+    <div className="tank">
+      <h3>{tank.label}, {tank.fuel_type === 'SXP' ? 'Super' : 'Diesel'}<span>{tank.level === null ? '' : percent(share * 100, 0)}</span></h3>
+      <svg viewBox="0 0 260 96" role="img" aria-label={tank.level === null ? 'No dip recorded' : `${money(tank.level, 0)} of ${money(tank.capacity, 0)} litres`}>
+        <defs><clipPath id={id}><rect x="4" y="4" width="252" height={H - 8} rx="40" /></clipPath></defs>
+        <rect x="4" y="4" width="252" height={H - 8} rx="40" fill="#DDE2E7" />
+        <g clipPath={`url(#${id})`}>{share > 0 && <rect className="fill" x="0" y={top} width="260" height={H - top} fill={color} />}
+          {[0.25, 0.5, 0.75].map(t => <line key={t} x1="244" x2="256" y1={4 + (H - 8) * t} y2={4 + (H - 8) * t} stroke="#fff" strokeWidth="2" />)}</g>
+        <rect x="4" y="4" width="252" height={H - 8} rx="40" fill="none" stroke="var(--charcoal)" strokeWidth="4" />
+        <text x="130" y="56" textAnchor="middle" fontSize="25" fontWeight="680" fill="#fff" stroke="var(--charcoal)" strokeWidth="5" paintOrder="stroke" strokeLinejoin="round">{tank.level === null ? 'No dip' : `${money(tank.level, 0)} L`}</text>
+      </svg>
+      {tank.level !== null && (
+        <dl>
+          <dt>Days of fuel left</dt><dd style={low ? { color: 'var(--red)' } : undefined}>{tank.days_left === null ? 'n/a' : `about ${tank.days_left < 10 ? tank.days_left.toFixed(1) : Math.round(tank.days_left)}`}</dd>
+          <dt>Runs out near</dt><dd>{tank.runs_out_on ? dayShort(tank.runs_out_on) : 'n/a'}</dd>
+          <dt>Sells per day</dt><dd>{litres(tank.avg_daily_litres)}</dd>
+          <dt>Last dip difference</dt><dd><Variance value={tank.variance} unit=" L" /></dd>
+          <dt>Last delivery</dt><dd>{tank.last_delivery ? `${litres(tank.last_delivery.litres)}, ${dayMonth(tank.last_delivery.date)}` : 'none in 60 days'}</dd>
+        </dl>
+      )}
+    </div>
+  )
+}
+
+function buildAttention(d) {
+  const out = []
+  d.certificates.forEach(c => out.push({ tone: c.days_left < 0 ? 'bad' : 'warn', to: '/compliance', title: c.name,
+    text: c.days_left < 0 ? `Expired ${dayYear(c.expiry_date)}. Renew it now.` : `Expires ${dayYear(c.expiry_date)}, in ${c.days_left} day${c.days_left === 1 ? '' : 's'}.` }))
+  d.tanks.forEach(t => {
+    if (t.days_left !== null && t.days_left < 3) out.push({ tone: t.days_left < 1.5 ? 'bad' : 'warn', to: '/deliveries', title: `${t.label} needs a delivery`, text: `${litres(t.level)} left, about ${t.days_left.toFixed(1)} days at the current pace.` })
+    if (t.variance !== null && Math.abs(t.variance) > 50) out.push({ tone: 'warn', to: '/tank-stock', title: `${t.label} dip is ${t.variance < 0 ? 'short' : 'over'}`, text: `${money(Math.abs(t.variance))} L ${t.variance < 0 ? 'less' : 'more'} than the meters explain, on ${dayShort(t.dip_date)}.` })
+  })
+  d.creditors.forEach(c => {
+    if (c.limit <= 0) out.push({ tone: 'warn', to: '/creditors', title: `${c.name} has no credit limit`, text: `Owes ${ghs(c.balance)}. Set a limit so you are warned in time.` })
+    else if (c.balance / c.limit >= 0.8) out.push({ tone: c.balance >= c.limit ? 'bad' : 'warn', to: '/creditors', title: `${c.name} is ${c.balance >= c.limit ? 'over' : 'near'} the credit limit`, text: `Owes ${ghs(c.balance)} of ${ghs(c.limit, 0)}.` })
+  })
+  const gap = d.latest_sales_check
+  if (gap && Math.abs(gap.variance) > 10) out.push({ tone: 'warn', to: `/sales?date=${gap.entry_date}`, title: `Sales book is ${gap.variance < 0 ? 'short' : 'over'}`, text: `${ghs(Math.abs(gap.variance))} ${gap.variance < 0 ? 'less' : 'more'} than the meters on the entry for ${dayShort(gap.entry_date)}.` })
+  if (d.unavailable.length) out.push({ tone: 'info', title: 'Some figures are missing', text: `Could not load: ${d.unavailable.join(', ')}. Reload to try again.` })
+  const rank = { bad: 0, warn: 1, info: 2 }
+  return out.sort((a, b) => rank[a.tone] - rank[b.tone])
+}
+const TONE_ICON = { bad: WarningOctagon, warn: Warning, info: Info, good: CheckCircle }
+
+function Change({ now, before }) {
+  if (!(before > 0)) return null
+  const p = ((now - before) / before) * 100
+  return <span className={`change ${p >= 0 ? 'is-up' : 'is-down'}`}>{p >= 0 ? 'Up' : 'Down'} {percent(Math.abs(p))}</span>
+}
 
 export default function Dashboard() {
   const { user } = useAuth()
-  const navigate = useNavigate()
-  const [setup, setSetup] = useState(null)
-  const [compliance, setCompliance] = useState([])
-  const [todayMeter, setTodayMeter] = useState([])
-  const [tankStock, setTankStock] = useState([])
-  const [creditors, setCreditors] = useState([])
-  const [banking, setBanking] = useState([])
-  const [auditLog, setAuditLog] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [today, setToday] = useState(() => new Date().toISOString().split('T')[0])
+  const overview = useData(() => api.get('/overview').then(r => r.data), 'overview')
+  const { reload } = overview
 
-  const monthStart = today.slice(0, 7) + '-01'
+  // Left open on the office computer: refresh when someone comes back to it, and after midnight.
+  useEffect(() => {
+    let last = Date.now(), day = today()
+    const check = () => {
+      if (document.visibilityState !== 'visible') return
+      if (Date.now() - last > 5 * 60000 || today() !== day) { last = Date.now(); day = today(); reload() }
+    }
+    const id = setInterval(check, 60000)
+    document.addEventListener('visibilitychange', check)
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', check) }
+  }, [reload])
+
   const hour = new Date().getHours()
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
-  const firstName = user?.name?.split(' ')[0]
-
-  // Detect calendar day rollover while the dashboard stays mounted
-  useEffect(() => {
-    const syncToday = () => {
-      const current = new Date().toISOString().split('T')[0]
-      setToday(prev => (prev !== current ? current : prev))
-    }
-    syncToday()
-    const id = setInterval(syncToday, 60_000)
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') syncToday()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      clearInterval(id)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [])
-
-  useEffect(() => {
-    setLoading(true)
-    Promise.all([
-      api.get('/setup'),
-      api.get('/compliance'),
-      api.get(`/meter?start_date=${today}&end_date=${today}`),
-      api.get(`/tank-stock?start_date=${today}&end_date=${today}`),
-      api.get('/creditors'),
-      api.get(`/banking?start_date=${monthStart}&end_date=${today}`),
-      user?.role === 'admin' ? api.get('/audit?limit=5&exclude_tables=bank_deposits') : Promise.resolve({ data: [] }),
-    ]).then(([setupRes, compRes, meterRes, tankRes, credRes, bankRes, auditRes]) => {
-      setSetup(setupRes.data)
-      setCompliance(compRes.data)
-      setTodayMeter(meterRes.data)
-      setTankStock(tankRes.data)
-      setCreditors(credRes.data)
-      setBanking(bankRes.data)
-      setAuditLog(auditRes.data)
-    }).catch(console.error)
-    .finally(() => setLoading(false))
-  }, [today])
-
-  // KPI calculations
-  const todayRevenue = todayMeter.reduce((s, r) => s + parseFloat(r.amount_ghs || 0), 0)
-  const todaySXP = todayMeter.filter(r => r.fuel_type === 'SXP').reduce((s, r) => s + parseFloat(r.litres_sold || 0), 0)
-  const todayDXP = todayMeter.filter(r => r.fuel_type === 'DXP').reduce((s, r) => s + parseFloat(r.litres_sold || 0), 0)
-  const todayLitres = todaySXP + todayDXP
-  const margin = parseFloat(setup?.dealer_margin_per_litre || 0.30)
-  const todayDealerEarnings = todayLitres * margin
-  const totalCreditorBalance = creditors.reduce((s, c) => s + parseFloat(c.current_balance_ghs || 0), 0)
-  const totalBanked = banking.reduce((s, b) => s + parseFloat(b.total_banked_ghs || 0), 0)
-
-  // Tank stock
-  const tankA = tankStock.find(t => t.tank_id === 'TANK_A')
-  const tankB = tankStock.find(t => t.tank_id === 'TANK_B')
-  const TANK_CAPACITY = 10000
-
-  const tankBarColor = (pct) => pct > 30 ? 'var(--green)' : pct > 15 ? 'var(--amber)' : 'var(--red)'
-
-  // Alerts
-  const expiredCerts = compliance.filter(c => c.status === 'expired')
-  const warningCerts = compliance.filter(c => c.status === 'warning')
-  const lowTankA = tankA && (parseFloat(tankA.closing_stock_dip) / TANK_CAPACITY) < 0.20
-  const lowTankB = tankB && (parseFloat(tankB.closing_stock_dip) / TANK_CAPACITY) < 0.20
-  const overdueCreditors = creditors.filter(c => parseFloat(c.current_balance_ghs) > 0)
-
-  // Activity dot color
-  const activityColor = (table) => {
-    if (table === 'pump_meter_readings') return 'var(--blue)'
-    if (table === 'tank_stock') return 'var(--green)'
-    if (table === 'credit_sales') return 'var(--amber)'
-    if (table === 'compliance_certificates') return 'var(--red)'
-    if (table === 'banking') return 'var(--navy-mid)'
-    return 'var(--text-3)'
-  }
-
-  const activityLabel = (log) => {
-    const labels = {
-      pump_meter_readings: 'Meter readings updated',
-      tank_stock: 'Tank stock dip entered',
-      credit_sales: 'Credit sale recorded',
-      banking: 'Banking entry recorded',
-      expenses: 'Expense logged',
-      compliance_certificates: 'Compliance certificate updated',
-      shifts: 'Shift assigned',
-      tanker_deliveries: 'Tanker delivery logged',
-    }
-    return `${labels[log.table_name] || log.table_name} — ${log.action}`
-  }
-
-  if (loading) return <div className="loading-screen">Loading dashboard...</div>
-
+  const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h2>{greeting}, {firstName}</h2>
-          <p>{setup?.station_name} · {setup?.pump_count} pumps active · {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
-        </div>
-        <div className="page-header-actions">
-          <button className="btn btn-ghost btn-sm" onClick={() => navigate('/meter')}>
-            <i className="ph ph-plus"></i> New entry
-          </button>
-        </div>
-      </div>
-
-      {/* Alert strip */}
-      {expiredCerts.map(cert => (
-        <div key={cert.id} className="alert alert-critical" style={{ marginBottom: 6 }}>
-          <div className="alert-icon"><i className="ph ph-warning"></i></div>
-          <div className="alert-body">
-            <div className="alert-title">{cert.certificate_name} has expired</div>
-            <div className="alert-desc">Expired {cert.expiry_date}. Renew immediately to avoid operational suspension.</div>
-          </div>
-        </div>
-      ))}
-      {warningCerts.map(cert => (
-        <div key={cert.id} className="alert alert-warning" style={{ marginBottom: 6 }}>
-          <div className="alert-icon"><i className="ph ph-warning-circle"></i></div>
-          <div className="alert-body">
-            <div className="alert-title">{cert.certificate_name} expiring soon</div>
-            <div className="alert-desc">Expires {cert.expiry_date}. Schedule renewal.</div>
-          </div>
-        </div>
-      ))}
-      {lowTankA && (
-        <div className="alert alert-warning" style={{ marginBottom: 6 }}>
-          <div className="alert-icon"><i className="ph ph-drop"></i></div>
-          <div className="alert-body">
-            <div className="alert-title">Tank A (SXP) low — {parseFloat(tankA.closing_stock_dip).toFixed(0)} L remaining</div>
-            <div className="alert-desc">Schedule SXP delivery.</div>
-          </div>
-        </div>
-      )}
-      {lowTankB && (
-        <div className="alert alert-warning" style={{ marginBottom: 6 }}>
-          <div className="alert-icon"><i className="ph ph-drop"></i></div>
-          <div className="alert-body">
-            <div className="alert-title">Tank B (DXP) low — {parseFloat(tankB.closing_stock_dip).toFixed(0)} L remaining</div>
-            <div className="alert-desc">Schedule DXP delivery.</div>
-          </div>
-        </div>
-      )}
-      {overdueCreditors.map(c => (
-        <div key={c.id} className="alert alert-warning" style={{ marginBottom: 6 }}>
-          <div className="alert-icon"><i className="ph ph-clock-countdown"></i></div>
-          <div className="alert-body">
-            <div className="alert-title">{c.name} balance GHS {parseFloat(c.current_balance_ghs).toLocaleString()} outstanding</div>
-            <div className="alert-desc">Credit limit: GHS {parseFloat(c.credit_limit_ghs).toLocaleString()}</div>
-          </div>
-        </div>
-      ))}
-
-      {/* 5 KPI cards */}
-      <div className="dash-kpi-5" style={{ gap: 16, marginBottom: 20, marginTop: 16 }}>
-        <div className="kpi-card kpi-red">
-          <div className="kpi-label">Today's total sales</div>
-          <div className="kpi-value">GHS {todayRevenue.toLocaleString(undefined, { minimumFractionDigits: 0 })}</div>
-          <div className="kpi-sub">{today}</div>
-        </div>
-        <div className="kpi-card kpi-blue">
-          <div className="kpi-label">Litres sold today</div>
-          <div className="kpi-value">{todayLitres.toFixed(2)} L</div>
-          <div className="kpi-sub">SXP {todaySXP.toFixed(2)} · DXP {todayDXP.toFixed(2)}</div>
-        </div>
-        <div className="kpi-card kpi-amber">
-          <div className="kpi-label">Creditor balance</div>
-          <div className="kpi-value">GHS {totalCreditorBalance.toLocaleString(undefined, { minimumFractionDigits: 0 })}</div>
-          <div className="kpi-sub warning">{overdueCreditors.length > 0 ? `${overdueCreditors[0].name}` : 'No outstanding balance'}</div>
-        </div>
-        <div className="kpi-card kpi-green">
-          <div className="kpi-label">Banked this month</div>
-          <div className="kpi-value">GHS {totalBanked.toLocaleString(undefined, { minimumFractionDigits: 0 })}</div>
-          <div className="kpi-sub">{new Date().toLocaleString('default', { month: 'long' })} {new Date().getFullYear()}</div>
-        </div>
-        <div className="kpi-card kpi-green">
-          <div className="kpi-label">Dealer earnings today ★</div>
-          <div className="kpi-value">GHS {todayDealerEarnings.toFixed(2)}</div>
-          <div className="kpi-sub">GHS {margin.toFixed(2)}/L · {todayLitres.toFixed(2)} L dispensed</div>
-        </div>
-      </div>
-
-      <div className="grid-2 mb-16">
-        {/* Tank stock card */}
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <div className="card-title">Tank stock levels</div>
-              <div className="card-subtitle">Closing levels from last dip reading</div>
-            </div>
-            {(lowTankA || lowTankB) && <span className="badge badge-amber">{[lowTankA, lowTankB].filter(Boolean).length} low</span>}
-          </div>
-
-          {/* Tank A */}
-          <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-md)', overflow: 'hidden', marginBottom: 10 }}>
-            <div style={{ background: 'var(--navy)', color: '#fff', padding: '9px 14px', display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 500 }}>
-              <span>Tank A — SXP (Super XP 91)</span><span>Feeds P1 & P2</span>
-            </div>
-            <div style={{ padding: 14 }}>
-              {tankA ? (
-                <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-3)', marginBottom: 6 }}>
-                    <span>Opening: {parseFloat(tankA.opening_stock).toFixed(0)} L</span>
-                    <span>Sold: {parseFloat(tankA.litres_sold).toFixed(0)} L</span>
-                    <span>Closing: {parseFloat(tankA.closing_stock_dip).toFixed(0)} L</span>
-                  </div>
-                  <div style={{ height: 10, background: 'var(--bg)', borderRadius: 10, overflow: 'hidden', marginBottom: 6 }}>
-                    <div style={{ height: '100%', borderRadius: 10, width: `${Math.min(100, (parseFloat(tankA.closing_stock_dip) / TANK_CAPACITY) * 100)}%`, background: tankBarColor((parseFloat(tankA.closing_stock_dip) / TANK_CAPACITY) * 100) }}></div>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
-                    <span style={{ color: tankBarColor((parseFloat(tankA.closing_stock_dip) / TANK_CAPACITY) * 100), fontWeight: 500 }}>
-                      {parseFloat(tankA.closing_stock_dip).toFixed(0)} L ({Math.round((parseFloat(tankA.closing_stock_dip) / TANK_CAPACITY) * 100)}%)
-                    </span>
-                    <span style={{ color: 'var(--text-3)' }}>Variance: <span style={{ color: parseFloat(tankA.actual_variance) >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 500 }}>{parseFloat(tankA.actual_variance) >= 0 ? '+' : ''}{parseFloat(tankA.actual_variance).toFixed(2)} L</span></span>
-                  </div>
-                </>
-              ) : (
-                <div style={{ fontSize: 12, color: 'var(--text-3)', textAlign: 'center', padding: '12px 0' }}>No dip reading today — <a href="/tank-stock" style={{ color: 'var(--navy)' }}>enter now</a></div>
-              )}
-            </div>
-          </div>
-
-          {/* Tank B */}
-          <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--r-md)', overflow: 'hidden' }}>
-            <div style={{ background: 'var(--navy)', color: '#fff', padding: '9px 14px', display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 500 }}>
-              <span>Tank B — DXP (Diesel XP)</span><span>Feeds P1, P2 & P3</span>
-            </div>
-            <div style={{ padding: 14 }}>
-              {tankB ? (
-                <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-3)', marginBottom: 6 }}>
-                    <span>Opening: {parseFloat(tankB.opening_stock).toFixed(0)} L</span>
-                    <span>Sold: {parseFloat(tankB.litres_sold).toFixed(0)} L</span>
-                    <span>Closing: {parseFloat(tankB.closing_stock_dip).toFixed(0)} L</span>
-                  </div>
-                  <div style={{ height: 10, background: 'var(--bg)', borderRadius: 10, overflow: 'hidden', marginBottom: 6 }}>
-                    <div style={{ height: '100%', borderRadius: 10, width: `${Math.min(100, (parseFloat(tankB.closing_stock_dip) / TANK_CAPACITY) * 100)}%`, background: tankBarColor((parseFloat(tankB.closing_stock_dip) / TANK_CAPACITY) * 100) }}></div>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
-                    <span style={{ color: tankBarColor((parseFloat(tankB.closing_stock_dip) / TANK_CAPACITY) * 100), fontWeight: 500 }}>
-                      {parseFloat(tankB.closing_stock_dip).toFixed(0)} L ({Math.round((parseFloat(tankB.closing_stock_dip) / TANK_CAPACITY) * 100)}%)
-                    </span>
-                    <span style={{ color: 'var(--text-3)' }}>Variance: <span style={{ color: parseFloat(tankB.actual_variance) >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 500 }}>{parseFloat(tankB.actual_variance) >= 0 ? '+' : ''}{parseFloat(tankB.actual_variance).toFixed(2)} L</span></span>
-                  </div>
-                </>
-              ) : (
-                <div style={{ fontSize: 12, color: 'var(--text-3)', textAlign: 'center', padding: '12px 0' }}>No dip reading today — <a href="/tank-stock" style={{ color: 'var(--navy)' }}>enter now</a></div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Recent activity */}
-        <div className="card">
-          <div className="card-header"><div className="card-title">Recent activity</div></div>
-          {auditLog.length === 0 ? (
-            <div style={{ textAlign: 'center', color: 'var(--text-3)', padding: 24, fontSize: 13 }}>No activity yet today</div>
-          ) : (
-            auditLog.map(log => (
-              <div key={log.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-                <div style={{ width: 8, height: 8, borderRadius: '50%', background: activityColor(log.table_name), flexShrink: 0, marginTop: 4 }}></div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 13, color: 'var(--text-1)' }}>{activityLabel(log)}</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>
-                    {log.users?.name || 'System'} · {new Date(log.changed_at).toLocaleTimeString()}
-                  </div>
-                </div>
+    <Page title={`${hello}, ${user.name.split(' ')[0]}`} lead={dayLong(today())}>
+      <Load from={overview} rows={6}>
+        {d => {
+          const attention = buildAttention(d)
+          const m = d.month, p = m.previous
+          const slots = d.daily.length ? Array.from({ length: 30 }, (_, i) => addDays(d.today, i - 30)).filter(x => x >= d.daily[0].date) : []
+          return (<>
+            <div className="home-top">
+              <div className="stack">
+                <PumpReadout data={d} />
+                <Sheet title="Fuel in the ground" note="Level at the last dip, and how long it lasts at the pace of the last 14 trading days.">
+                  <div className="tanks">{d.tanks.map(t => <Tank key={t.tank_id} tank={t} />)}</div>
+                </Sheet>
               </div>
-            ))
-          )}
-          {user?.role === 'admin' && (
-            <div style={{ marginTop: 12 }}>
-              <button className="btn btn-ghost btn-sm" onClick={() => navigate('/audit')} style={{ fontSize: 11 }}>
-                View full audit log <i className="ph ph-arrow-right"></i>
-              </button>
+              <div className="stack">
+                <TodaysBooks data={d} />
+                <Sheet title="Needs attention">
+                  <ul className="attention">
+                    {attention.slice(0, 6).map((a, i) => {
+                      const Icon = TONE_ICON[a.tone]
+                      return <li key={i}><Icon size={21} weight="fill" className={a.tone} aria-hidden="true" /><div>{a.to ? <Link to={a.to}>{a.title}</Link> : <strong>{a.title}</strong>}<p>{a.text}</p></div></li>
+                    })}
+                    {attention.length === 0 && <li><CheckCircle size={21} weight="fill" className="good" /><div><strong>Nothing needs attention</strong><p>Tanks, credit, certificates and the sales check are all in order.</p></div></li>}
+                  </ul>
+                </Sheet>
+              </div>
             </div>
-          )}
-        </div>
-      </div>
 
-      {/* Quick actions */}
-      <div className="card">
-        <div className="card-header"><div className="card-title">Quick actions</div></div>
-        <div className="dash-quick-actions" style={{ gap: 8 }}>
-          {[
-            { label: "Enter meter readings", path: '/meter', icon: 'ph-gauge', color: 'var(--blue)' },
-            { label: "Record tank dip", path: '/tank-stock', icon: 'ph-cylinder', color: 'var(--navy)' },
-            { label: "Enter today's sales", path: '/sales', icon: 'ph-receipt', color: 'var(--red)' },
-            { label: "Record banking", path: '/banking', icon: 'ph-bank', color: 'var(--green)' },
-          ].map(action => (
-            <button key={action.path} className="btn btn-ghost"
-              onClick={() => navigate(action.path)}
-              style={{ flexDirection: 'column', gap: 6, padding: '12px 8px', height: 'auto', alignItems: 'center' }}>
-              <i className={`ph ${action.icon}`} style={{ fontSize: 20, color: action.color }}></i>
-              <span style={{ fontSize: 11, textAlign: 'center' }}>{action.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
+            <Sheet title={`${monthName(m.month)} so far`} note={p ? `${m.days} trading days, against the first ${p.days} trading days of ${monthName(p.month)}.` : `${m.days} trading days.`}
+              aside={<Link className="btn btn-sm" to="/reports">Open the monthly report</Link>}>
+              <dl className="figures is-row">
+                <div><dt>Volume</dt><dd>{litres(m.litres)}</dd><small>{p ? <Change now={m.litres} before={p.litres} /> : 'No earlier month yet'}</small></div>
+                <div><dt>Fuel sales</dt><dd>{ghs(m.revenue, 0)}</dd><small>{p ? <Change now={m.revenue} before={p.revenue} /> : ''}</small></div>
+                <div><dt>Dealer margin</dt><dd>{ghs(m.earnings, 0)}</dd><small>{money(d.station.margin)} per litre</small></div>
+                <div><dt>Margin after expenses</dt><dd className={m.earnings - m.expenses < 0 ? 'is-down' : ''}>{ghs(m.earnings - m.expenses, 0)}</dd><small>{num(m.expenses) > 0 ? `${ghs(m.expenses, 0)} of expenses` : 'No expenses entered yet'}</small></div>
+                <div><dt>Banked</dt><dd>{ghs(m.banked, 0)}</dd><small>All channels</small></div>
+              </dl>
+            </Sheet>
+
+            {d.daily.length > 1 && (
+              <Sheet title="Litres per day, last 30 days">
+                <DayBars days={d.daily} slots={slots} average={d.daily.reduce((s, x) => s + x.sxp + x.dxp, 0) / d.daily.length} />
+              </Sheet>
+            )}
+
+            {d.activity.length > 0 && (
+              <Sheet title="Latest changes" aside={<Link className="btn btn-sm" to="/audit">See all changes</Link>}>
+                <ul className="activity">
+                  {d.activity.map(a => (
+                    <li key={a.id}><div><strong>{a.users?.name || 'The system'}</strong> {DID[a.action]} {ACTIVITY[a.table_name] || a.table_name}</div>
+                      <span>{new Date(a.changed_at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span></li>
+                  ))}
+                </ul>
+              </Sheet>
+            )}
+          </>)
+        }}
+      </Load>
+    </Page>
   )
 }

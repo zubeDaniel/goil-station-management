@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOnly, adminOrManager } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
 
 // GET /api/prices
 router.get('/', authenticate, adminOrManager, async (req, res) => {
@@ -11,7 +12,7 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
       .select('*')
       .order('effective_date', { ascending: false })
       .order('effective_time', { ascending: false });
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch prices' });
@@ -21,7 +22,7 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
 // GET /api/prices/current
 router.get('/current', authenticate, adminOrManager, async (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const now = today();
     const results = {};
 
     for (const fuel of ['SXP', 'DXP']) {
@@ -29,7 +30,7 @@ router.get('/current', authenticate, adminOrManager, async (req, res) => {
         .from('fuel_prices')
         .select('*')
         .eq('fuel_type', fuel)
-        .lte('effective_date', today)
+        .lte('effective_date', now)
         // effective_time as the primary same-day tie-break (a mid-shift
         // price change on `today` must outrank today's original
         // day-start row), created_at as the final deterministic
@@ -40,8 +41,9 @@ router.get('/current', authenticate, adminOrManager, async (req, res) => {
         .order('effective_time', { ascending: false })
         .order('created_at', { ascending: false })
         .limit(1)
-        .single();
-      if (!error) results[fuel] = data;
+        .maybeSingle();
+      if (error) return dbError(res, error);
+      if (data) results[fuel] = data;
     }
 
     res.json(results);
@@ -67,6 +69,8 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
     if (!fuel_type || !price_per_litre || !effective_date) {
       return res.status(400).json({ error: 'fuel_type, price_per_litre, and effective_date are required' });
     }
+    if (!['SXP', 'DXP'].includes(fuel_type)) return res.status(400).json({ error: 'fuel_type must be SXP or DXP' });
+    if (!isRealDate(effective_date)) return res.status(400).json({ error: 'effective_date must be a valid date (YYYY-MM-DD)' });
     if (!Number.isFinite(Number(price_per_litre)) || Number(price_per_litre) <= 0) {
       return res.status(400).json({ error: 'price_per_litre must be a positive number' });
     }
@@ -97,7 +101,7 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.status(201).json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to create price entry' });

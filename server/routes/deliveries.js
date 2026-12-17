@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOrManager } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
 
 // GET /api/deliveries
 router.get('/', authenticate, adminOrManager, async (req, res) => {
@@ -23,8 +24,8 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
     if (start_date) query = query.gte('delivery_date', start_date);
     if (end_date)   query = query.lte('delivery_date', end_date);
 
-    const { data, error } = await query;
-    if (error) return res.status(500).json({ error: error.message });
+    const { data, error } = await fetchAll(query);
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch deliveries' });
@@ -51,7 +52,8 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
     if (actual_litres !== undefined && (!Number.isFinite(Number(actual_litres)) || Number(actual_litres) < 0)) {
       return res.status(400).json({ error: 'actual_litres must be a non-negative number' });
     }
-    if (delivery_date > new Date().toISOString().slice(0, 10)) {
+    if (!isRealDate(delivery_date)) return res.status(400).json({ error: 'delivery_date must be a valid date (YYYY-MM-DD)' });
+    if (delivery_date > today()) {
       return res.status(400).json({ error: 'delivery_date cannot be in the future' });
     }
 
@@ -67,7 +69,7 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.status(201).json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to save delivery' });
@@ -94,7 +96,8 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
     if (actual_litres !== undefined && (!Number.isFinite(Number(actual_litres)) || Number(actual_litres) < 0)) {
       return res.status(400).json({ error: 'actual_litres must be a non-negative number' });
     }
-    if (delivery_date > new Date().toISOString().slice(0, 10)) {
+    if (!isRealDate(delivery_date)) return res.status(400).json({ error: 'delivery_date must be a valid date (YYYY-MM-DD)' });
+    if (delivery_date > today()) {
       return res.status(400).json({ error: 'delivery_date cannot be in the future' });
     }
 
@@ -112,7 +115,7 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     if (!data) return res.status(404).json({ error: 'Delivery not found' });
     res.json(data);
   } catch (err) {
@@ -128,7 +131,7 @@ router.delete('/:id', authenticate, adminOrManager, async (req, res) => {
       .delete()
       .eq('id', req.params.id);
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json({ message: 'Delivery deleted' });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete delivery' });

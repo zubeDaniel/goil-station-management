@@ -2,22 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <script src="https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js" integrity="sha384-cPFV+/abYd3INVFHPmSKpBmcnH+Q+bTZW7dv/EiuShUNPkHyFmRF8PsL7Ibfvunk" crossorigin="anonymous"></script>
-    <!-- xlsx 0.18.5 (previously loaded from cdnjs) had CVE-2023-30533
-         (prototype pollution, CVSS 7.5) and CVE-2024-22363 (ReDoS), both
-         triggered by reading a crafted file — directly relevant here
-         since ImportData.jsx calls XLSX.read() on user-uploaded Excel
-         files. SheetJS never published the fix (0.19.3+) to npm/cdnjs
-         due to an account issue, so `npm audit fix` can't catch or
-         resolve this — it has to be a direct CDN swap to their own
-         patched-version CDN, which is what this is. SRI hash below
-         pins this exact build — if SheetJS ever silently changes what
-         this URL serves, the script fails to load rather than running
-         unverified code. -->
-    <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js" integrity="sha384-gx12pQMMYnabkTgbCHqqrT65RwDnXI/f/dU2H9JUmT0KUeiMF5bf+yroQBmX0Nuk" crossorigin="anonymous"></script>
-    <title>T-Man Kuntunso GOIL</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#C84F12" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="description" content="Daily books, tanks, credit and monthly reports for the Kuntunso GOIL station." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Kuntunso GOIL station</title>
   </head>
   <body>
     <div id="root"></div>

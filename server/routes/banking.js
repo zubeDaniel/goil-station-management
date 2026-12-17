@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOrManager } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
 const { fetchBanking, parseDeposits, MAX_AMOUNT_GHS } = require('../lib/bankDeposits');
 
 // NIB and UMB can have several deposits on the same day (separate slips); each
@@ -32,14 +33,6 @@ function validateSingleChannels(body) {
   return null;
 }
 
-// 'YYYY-MM-DD' AND a real calendar date (rejects 2026-02-31, which Postgres would
-// also reject — but as a raw 500 instead of a clear 400).
-function isRealDate(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const dt = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === value;
-}
-
 function parseAll(body) {
   const nib = parseDeposits(body, 'nib_deposits', 'nib_ghs');
   if (nib.error) return { error: nib.error };
@@ -58,7 +51,7 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
   try {
     const { start_date, end_date } = req.query;
     const { data, error } = await fetchBanking(req.supabaseAdmin, { start_date, end_date, ascending: false });
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch banking entries' });
@@ -76,6 +69,7 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
     if (!isRealDate(entry_date)) {
       return res.status(400).json({ error: 'entry_date must be a valid date (YYYY-MM-DD)' });
     }
+    if (entry_date > today()) return res.status(400).json({ error: 'entry_date cannot be in the future' });
     const channelError = validateSingleChannels(req.body);
     if (channelError) return res.status(400).json({ error: channelError });
     const parsed = parseAll(req.body);
@@ -96,7 +90,7 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
       if (error.code === '23505') {
         return res.status(409).json({ error: `A banking entry for ${entry_date} already exists — edit that entry instead of creating a new one.` });
       }
-      return res.status(500).json({ error: error.message });
+      return dbError(res, error);
     }
     res.status(201).json(withDeposits(data, parsed.nib, parsed.umb));
   } catch (err) {
@@ -142,7 +136,7 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
 
     if (error) {
       if (error.code === 'P0002') return res.status(404).json({ error: 'Banking entry not found' });
-      return res.status(500).json({ error: error.message });
+      return dbError(res, error);
     }
     res.json(withDeposits(data, parsed.nib, parsed.umb));
   } catch (err) {
@@ -158,7 +152,7 @@ router.delete('/:id', authenticate, adminOrManager, async (req, res) => {
       .delete()
       .eq('id', req.params.id);
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json({ message: 'Banking entry deleted' });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete banking entry' });

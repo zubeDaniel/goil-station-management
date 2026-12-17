@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOnly, adminOrManager } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
 
 // GET /api/suggestions
 router.get('/', authenticate, adminOrManager, async (req, res) => {
@@ -10,7 +11,7 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
       .from('price_update_suggestions')
       .select('*, users!fetched_by(name)')
       .order('fetched_at', { ascending: false });
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch suggestions' });
@@ -25,6 +26,10 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
     if (!fuel_type || !suggested_price_per_litre) {
       return res.status(400).json({ error: 'fuel_type and suggested_price_per_litre are required' });
     }
+    if (!['SXP', 'DXP'].includes(fuel_type)) return res.status(400).json({ error: 'fuel_type must be SXP or DXP' });
+    if (!Number.isFinite(Number(suggested_price_per_litre)) || Number(suggested_price_per_litre) <= 0) {
+      return res.status(400).json({ error: 'suggested_price_per_litre must be a positive number' });
+    }
 
     const { data, error } = await req.supabaseAdmin
       .from('price_update_suggestions')
@@ -36,7 +41,7 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.status(201).json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to save suggestion' });
@@ -54,6 +59,11 @@ router.post('/:id/approve', authenticate, adminOnly, async (req, res) => {
 
     if (fetchError || !suggestion) {
       return res.status(404).json({ error: 'Suggestion not found' });
+    }
+    // Approving twice, or approving something already rejected, would write a
+    // stale price over whatever has been set since.
+    if (suggestion.status !== 'pending') {
+      return res.status(409).json({ error: `This suggestion was already ${suggestion.status}.` });
     }
 
     // Same upsert pattern as prices.js's POST route — this second write
@@ -91,7 +101,7 @@ router.post('/:id/approve', authenticate, adminOnly, async (req, res) => {
       );
 
     if (priceError) {
-      return res.status(500).json({ error: `Failed to apply price: ${priceError.message}` });
+      return dbError(res, priceError, 'The price could not be applied.');
     }
 
     // Mark approved
@@ -106,7 +116,7 @@ router.post('/:id/approve', authenticate, adminOnly, async (req, res) => {
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to approve suggestion' });
@@ -124,10 +134,11 @@ router.post('/:id/reject', authenticate, adminOnly, async (req, res) => {
         reviewed_at: new Date().toISOString()
       })
       .eq('id', req.params.id)
+      .eq('status', 'pending')
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to reject suggestion' });

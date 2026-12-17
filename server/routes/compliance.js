@@ -2,6 +2,15 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOnly, adminOrManager } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
+
+// Both dates are optional on an edit, so only what was sent is checked.
+function datesProblem(issue, expiry) {
+  if (issue !== undefined && !isRealDate(issue)) return 'The issue date is not valid.';
+  if (expiry !== undefined && !isRealDate(expiry)) return 'The expiry date is not valid.';
+  if (issue && expiry && expiry < issue) return 'The expiry date is before the issue date.';
+  return null;
+}
 
 // GET /api/compliance
 router.get('/', authenticate, adminOrManager, async (req, res) => {
@@ -11,7 +20,7 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
       .select('*')
       .is('deleted_at', null)
       .order('expiry_date');
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
 
     // Derive status from the actual date rather than trusting a stored value
     // that nothing ever recomputes as time passes. 'archived' is an explicit
@@ -48,6 +57,12 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
     if (!certificate_name || !issuing_authority || !issue_date || !expiry_date) {
       return res.status(400).json({ error: 'certificate_name, issuing_authority, issue_date, and expiry_date are required' });
     }
+    const dateProblem = datesProblem(issue_date, expiry_date);
+    if (dateProblem) return res.status(400).json({ error: dateProblem });
+    // Same rule as PUT below: without it a manager could create a certificate already archived.
+    if (req.user.role === 'manager' && status === 'archived') {
+      return res.status(403).json({ error: 'Managers cannot archive certificates — Admin only' });
+    }
 
     const { data, error } = await req.supabaseAdmin
       .from('compliance_certificates')
@@ -61,7 +76,7 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.status(201).json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to create certificate' });
@@ -85,6 +100,8 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
     if (req.user.role === 'manager' && status === 'archived') {
       return res.status(403).json({ error: 'Managers cannot archive certificates — Admin only' });
     }
+    const dateProblem = datesProblem(issue_date, expiry_date);
+    if (dateProblem) return res.status(400).json({ error: dateProblem });
 
     const { data, error } = await req.supabaseAdmin
       .from('compliance_certificates')
@@ -93,10 +110,11 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
         issue_date, expiry_date, status, alert_days_before
       })
       .eq('id', req.params.id)
+      .is('deleted_at', null)
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to update certificate' });
@@ -111,7 +129,7 @@ router.delete('/:id', authenticate, adminOnly, async (req, res) => {
       .update({ deleted_at: new Date().toISOString() })
       .eq('id', req.params.id);
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json({ message: 'Certificate deleted' });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete certificate' });

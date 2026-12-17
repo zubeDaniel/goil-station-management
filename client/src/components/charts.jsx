@@ -1,0 +1,209 @@
+import { useEffect, useRef, useState } from 'react'
+import { niceScale } from '../lib/scale'
+import { compact, litres as fmtLitres, money, percent, signed, sum } from '../lib/format'
+import { dayMonth, dayShort } from '../lib/dates'
+
+// Plain SVG, drawn at the size it is shown so text stays the same size on a phone
+// and a monitor. Every chart has a tooltip; the figures behind each one are also
+// in a table on the same page.
+
+const COLOR = { sxp: 'var(--sxp)', dxp: 'var(--dxp)' }
+const LEFT = 46
+
+function useWidth() {
+  const ref = useRef(null)
+  const [width, setWidth] = useState(0)
+  useEffect(() => {
+    const ro = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)))
+    ro.observe(ref.current)
+    return () => ro.disconnect()
+  }, [])
+  return [ref, width]
+}
+
+function Frame({ height, label, legend, children }) {
+  const [ref, width] = useWidth()
+  const [tip, setTip] = useState(null)
+  const x = tip ? Math.min(Math.max(tip.x, 84), Math.max(width - 84, 84)) : 0
+  return (
+    <figure>
+      {legend}
+      <div className="chart" ref={ref} style={{ height }} onPointerLeave={() => setTip(null)}>
+        {width > 0 && <svg width={width} height={height} role="img" aria-label={label}>{children(width, setTip)}</svg>}
+        {tip && (
+          <div className="tip" style={{ left: x, top: tip.y }}>
+            <b>{tip.title}</b>
+            {tip.rows.map(([k, v]) => <div key={k}><span>{k}</span><span>{v}</span></div>)}
+          </div>
+        )}
+      </div>
+    </figure>
+  )
+}
+
+export const Legend = ({ items }) => (
+  <div className="legend">{items.map(([label, color, kind]) => <span key={label}><i className={kind} style={{ background: color }} />{label}</span>)}</div>
+)
+const FUEL_LEGEND = [['Super (SXP)', COLOR.sxp], ['Diesel (DXP)', COLOR.dxp]]
+
+const Grid = ({ scale, y, x0, x1, format = compact }) => scale.ticks.map(t => (
+  <g key={t}><line className={t === 0 ? 'base' : 'grid'} x1={x0} x2={x1} y1={y(t)} y2={y(t)} /><text x={x0 - 8} y={y(t) + 4} textAnchor="end">{format(t)}</text></g>
+))
+
+// Square at the baseline, rounded at the data end.
+const capped = (x, y, w, h, r = 3) => { const k = Math.min(r, h, w / 2); return `M${x},${y + h}V${y + k}Q${x},${y} ${x + k},${y}H${x + w - k}Q${x + w},${y} ${x + w},${y + k}V${y + h}Z` }
+
+// Litres per day, Super at the bottom and Diesel on top. A day with no reading is a
+// gap, not a zero. `slots` is the list of dates to leave room for.
+export function DayBars({ days, slots, average, marks = [], height = 230, label }) {
+  const dates = slots || days.map(d => d.date)
+  const by = Object.fromEntries(days.map(d => [d.date, d]))
+  const scale = niceScale(Math.max(...days.map(d => d.sxp + d.dxp), 1))
+  const top = marks.length ? 26 : 10, bottom = 24
+  return (
+    <Frame height={height} label={label || `Litres sold per day, ${days.length} days`} legend={<Legend items={FUEL_LEGEND} />}>
+      {(w, setTip) => {
+        const y = (v) => height - bottom - (v / scale.max) * (height - top - bottom)
+        const step = (w - LEFT) / dates.length, bw = Math.min(24, step * 0.68)
+        const every = Math.ceil(52 / step)
+        return (<>
+          <Grid scale={scale} y={y} x0={LEFT} x1={w} />
+          {dates.map((date, i) => {
+            const d = by[date], cx = LEFT + step * (i + 0.5), x = cx - bw / 2
+            const gap = d && d.sxp > 0 && d.dxp > 0 ? 2 : 0
+            return (
+              <g key={date}>
+                {d && d.sxp > 0 && (d.dxp > 0
+                  ? <rect x={x} y={y(d.sxp)} width={bw} height={y(0) - y(d.sxp)} fill={COLOR.sxp} />
+                  : <path d={capped(x, y(d.sxp), bw, y(0) - y(d.sxp))} fill={COLOR.sxp} />)}
+                {d && d.dxp > 0 && <path d={capped(x, y(d.sxp + d.dxp), bw, Math.max(y(d.sxp) - y(d.sxp + d.dxp) - gap, 1))} fill={COLOR.dxp} />}
+                {i % every === 0 && <text x={cx} y={height - 6} textAnchor="middle">{dayMonth(date)}</text>}
+                <rect className="hit" x={cx - step / 2} y={top} width={step} height={height - top - bottom}
+                  onPointerEnter={() => setTip({ x: cx, y: d ? y(d.sxp + d.dxp) : y(0), title: dayShort(date), rows: d ? [['Super', fmtLitres(d.sxp)], ['Diesel', fmtLitres(d.dxp)], ['Total', fmtLitres(d.sxp + d.dxp)]] : [['No reading', '']] })} />
+              </g>
+            )
+          })}
+          {average > 0 && <g pointerEvents="none"><line className="ref" x1={LEFT} x2={w} y1={y(average)} y2={y(average)} /><text className="strong" x={w} y={y(average) - 6} textAnchor="end" style={{ paintOrder: 'stroke', stroke: 'var(--sheet)', strokeWidth: 4 }}>Average {money(average, 0)} L</text></g>}
+          {marks.map((m, i) => {
+            const at = dates.indexOf(m.date)
+            if (at < 0) return null
+            const mx = LEFT + step * at, end = mx > w * 0.65
+            return <g key={i} pointerEvents="none"><line x1={mx} x2={mx} y1={14} y2={y(0)} stroke="var(--ink)" strokeWidth="1" /><text className="strong" x={mx + (end ? -5 : 5)} y={12} textAnchor={end ? 'end' : 'start'}>{m.label}</text></g>
+          })}
+        </>)
+      }}
+    </Frame>
+  )
+}
+
+// One or two lines over the same dates. series: [{ key, label, color }]
+export function Lines({ points, series, height = 230, format = compact, tipFormat = (v) => money(v, 0), band, refs = [], label }) {
+  const all = points.flatMap(p => series.map(s => p[s.key])).concat(refs.map(r => r.value))
+  const scale = niceScale(Math.max(...all, 1))
+  const top = 12, bottom = 24
+  return (
+    <Frame height={height} label={label || series.map(s => s.label).join(' and ')} legend={series.length > 1 ? <Legend items={series.map(s => [s.label, s.color, 'line'])} /> : null}>
+      {(w, setTip) => {
+        const y = (v) => height - bottom - (Math.max(v, 0) / scale.max) * (height - top - bottom)
+        const step = (w - LEFT - 8) / Math.max(points.length - 1, 1)
+        const x = (i) => LEFT + step * i
+        const path = (k) => points.map((p, i) => `${i ? 'L' : 'M'}${x(i)},${y(p[k])}`).join('')
+        const every = Math.ceil(56 / step)
+        return (<>
+          <Grid scale={scale} y={y} x0={LEFT} x1={w} format={format} />
+          {band && points.length > 1 && <path d={`${path(band[0])}${[...points].reverse().map((p, i) => `L${x(points.length - 1 - i)},${y(p[band[1]])}`).join('')}Z`} fill="var(--ink)" opacity=".07" />}
+          {series.length === 1 && points.length > 1 && <path d={`${path(series[0].key)}V${y(0)}H${x(0)}Z`} fill={series[0].color} opacity=".1" />}
+          {refs.map(r => <g key={r.label}><line className="ref" x1={LEFT} x2={w} y1={y(r.value)} y2={y(r.value)} /><text className="strong" x={w} y={y(r.value) - 6} textAnchor="end">{r.label}</text></g>)}
+          {series.map(s => <path key={s.key} d={path(s.key)} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />)}
+          {series.length === 1 && points.map((p, i) => (p.received > 0 ? <circle key={p.date} cx={x(i)} cy={y(p[series[0].key])} r="4.5" fill={series[0].color} stroke="var(--sheet)" strokeWidth="2" /> : null))}
+          {points.map((p, i) => (
+            <g key={p.date}>
+              {i % every === 0 && <text x={x(i)} y={height - 6} textAnchor="middle">{dayMonth(p.date)}</text>}
+              <rect className="hit" x={x(i) - step / 2} y={top} width={step} height={height - top - bottom}
+                onPointerEnter={() => setTip({ x: x(i), y: y(Math.max(...series.map(s => p[s.key]))), title: dayShort(p.date), rows: [...series.map(s => [s.label, tipFormat(p[s.key])]), ...(p.received > 0 ? [['Delivery', fmtLitres(p.received)]] : []), ...(band ? [['Gap', tipFormat(p[band[0]] - p[band[1]])]] : [])] })} />
+            </g>
+          ))}
+        </>)
+      }}
+    </Frame>
+  )
+}
+
+// Over and under, day by day. The shaded band is the amount nobody needs to look into.
+export function OverUnder({ points, unit = 'L', tolerance = 0, height = 170, label }) {
+  const max = niceScale(Math.max(...points.map(p => Math.abs(p.value)), tolerance * 1.3, 1), 2).max
+  const bottom = 24, top = 8
+  return (
+    <Frame height={height} label={label}>
+      {(w, setTip) => {
+        const mid = top + (height - top - bottom) / 2, k = (height - top - bottom) / 2 / max
+        const step = (w - LEFT) / points.length, bw = Math.min(18, step * 0.62), every = Math.ceil(52 / step)
+        return (<>
+          {tolerance > 0 && <rect x={LEFT} y={mid - tolerance * k} width={w - LEFT} height={tolerance * k * 2} fill="var(--concrete-2)" />}
+          {[max, 0, -max].map(v => <g key={v}><line className={v ? 'grid' : 'base'} x1={LEFT} x2={w} y1={mid - v * k} y2={mid - v * k} /><text x={LEFT - 8} y={mid - v * k + 4} textAnchor="end">{v ? signed(v, 0) : '0'}</text></g>)}
+          {points.map((p, i) => {
+            const cx = LEFT + step * (i + 0.5), h = Math.max(Math.abs(p.value) * k, p.value ? 1 : 0)
+            return (
+              <g key={p.date}>
+                <rect x={cx - bw / 2} y={p.value > 0 ? mid - h : mid} width={bw} height={h} fill={Math.abs(p.value) <= tolerance ? '#8C96A1' : p.value > 0 ? 'var(--green)' : 'var(--red)'} />
+                {i % every === 0 && <text x={cx} y={height - 6} textAnchor="middle">{dayMonth(p.date)}</text>}
+                <rect className="hit" x={cx - step / 2} y={top} width={step} height={height - top - bottom}
+                  onPointerEnter={() => setTip({ x: cx, y: mid - Math.max(p.value, 0) * k, title: dayShort(p.date), rows: [[p.value < 0 ? 'Short by' : 'Over by', `${money(Math.abs(p.value))} ${unit}`]] })} />
+              </g>
+            )
+          })}
+        </>)
+      }}
+    </Frame>
+  )
+}
+
+// Columns for a handful of named things (weekdays, months). The highest is picked out.
+export function Columns({ rows, height = 200, unit = 'L', stacked = false, label }) {
+  const total = (r) => (stacked ? r.sxp + r.dxp : r.value)
+  const best = Math.max(...rows.map(total), 1)
+  const scale = niceScale(best)
+  const top = 22, bottom = 24
+  return (
+    <Frame height={height} label={label} legend={stacked ? <Legend items={FUEL_LEGEND} /> : null}>
+      {(w, setTip) => {
+        const y = (v) => height - bottom - (v / scale.max) * (height - top - bottom)
+        const step = (w - LEFT) / rows.length, bw = Math.min(42, step * 0.6)
+        return (<>
+          <Grid scale={scale} y={y} x0={LEFT} x1={w} />
+          {rows.map((r, i) => {
+            const cx = LEFT + step * (i + 0.5), v = total(r)
+            return (
+              <g key={r.label}>
+                {stacked ? (<>
+                  {r.sxp > 0 && <rect x={cx - bw / 2} y={y(r.sxp)} width={bw} height={y(0) - y(r.sxp)} fill={COLOR.sxp} />}
+                  {r.dxp > 0 && <path d={capped(cx - bw / 2, y(v), bw, Math.max(y(r.sxp) - y(v) - 2, 1))} fill={COLOR.dxp} />}
+                </>) : v > 0 && <path d={capped(cx - bw / 2, y(v), bw, y(0) - y(v))} fill={v === best ? 'var(--orange)' : '#8C96A1'} />}
+                {v > 0 && step > 38 && <text className="strong" x={cx} y={y(v) - 6} textAnchor="middle">{compact(v)}</text>}
+                <text x={cx} y={height - 6} textAnchor="middle">{step < 54 ? r.label.slice(0, 3) : r.label}</text>
+                <rect className="hit" x={cx - step / 2} y={top} width={step} height={height - top - bottom}
+                  onPointerEnter={() => setTip({ x: cx, y: y(v), title: r.title || r.label, rows: v > 0 ? [...(stacked ? [['Super', fmtLitres(r.sxp)], ['Diesel', fmtLitres(r.dxp)]] : []), [stacked ? 'Total' : 'Average', `${money(v, 0)} ${unit}`], ...(r.note || [])] : [['No records', '']] })} />
+              </g>
+            )
+          })}
+        </>)
+      }}
+    </Frame>
+  )
+}
+
+// Ranked shares. rows: [{ label, value, color }]
+export function Bars({ rows, format = (v) => money(v, 0), share = true }) {
+  const max = Math.max(...rows.map(r => r.value), 1), total = sum(rows, 'value')
+  return (
+    <ul className="bars">
+      {rows.map(r => (
+        <li key={r.label}>
+          <span>{r.label}</span>
+          <span className="track"><i style={{ width: `${(r.value / max) * 100}%`, background: r.color }} /></span>
+          <span className="v">{format(r.value)}{share && total > 0 && <small>{percent((r.value / total) * 100, 0)}</small>}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}

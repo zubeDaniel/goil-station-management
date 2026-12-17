@@ -1,438 +1,126 @@
-import { useState, useEffect } from 'react'
-import api from '../lib/api'
-import { useToast } from '../components/Toast'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { PencilSimple, Trash, Warning } from '@phosphor-icons/react'
+import api, { errorText } from '../lib/api'
 import { buildCreditLines } from '../lib/creditLines'
+import { addDays, dayLong, dayShort, monthName, monthRange, today } from '../lib/dates'
+import { downloadCsv, ghs, litres, money, num, signed, sum } from '../lib/format'
+import { useToast } from '../components/Toast'
+import { useConfirm } from '../components/Confirm'
+import { useData } from '../hooks/useData'
+import { useEntryDate, useMonth, useUnsaved } from '../hooks/useEntry'
+import { CsvButton, Derived, Empty, Load, MonthPicker, NumberField, Page, Sheet, Tag, TextField, Variance } from '../components/ui'
+import { Bars } from '../components/charts'
+
+const CHANNELS = [
+  { key: 'physical_cash_ghs', label: 'Cash', hint: 'Counted in the till' },
+  { key: 'momo_ghs', label: 'MoMo' }, { key: 'gocard_ghs', label: 'GoCard' },
+  { key: 'coupons_ghs', label: 'Coupons', hint: 'Coupons taken at the pump' },
+  { key: 'genset_ghs', label: 'Genset' }, { key: 'lubricant_ghs', label: 'Lubricant' },
+]
+const ALL = [...CHANNELS.slice(0, 2), { key: 'merka_wood_ghs', label: 'Credit' }, ...CHANNELS.slice(2)]
+const TOLERANCE = 10
+
+async function loadDay(date) {
+  const on = { params: { start_date: date, end_date: date } }
+  const [saved, meter, creditors, credit] = await Promise.all([api.get('/sales', on), api.get('/meter', on), api.get('/creditors'), api.get('/creditors/credit-sales', on)])
+  // Meter sales, less fuel returned to the tank. Each row carries its own price
+  // (amount / litres), so this matches what the server works out when saving.
+  const net = sum(meter.data, r => {
+    const l = num(r.litres_sold), a = num(r.amount_ghs)
+    return l > 0 ? a - Math.min(num(r.rtt_litres), l) * (a / l) : a
+  })
+  return { date, saved: saved.data[0] || null, meter: net, rtt: sum(meter.data, 'rtt_litres'), hasMeter: meter.data.length > 0, credit: buildCreditLines(creditors.data, credit.data) }
+}
+
+function DayEntry({ day, reload, onSaved }) {
+  const { showToast } = useToast()
+  const start = () => Object.fromEntries(CHANNELS.map(c => [c.key, day.saved && num(day.saved[c.key]) ? String(num(day.saved[c.key])) : '']))
+  const [form, setForm] = useState(start)
+  const [saving, setSaving] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  useUnsaved(dirty)
+  const total = sum(CHANNELS, c => form[c.key]) + day.credit.total
+  const gap = total - day.meter
+  const ok = Math.abs(gap) < TOLERANCE
+  const blank = !day.saved && !day.hasMeter && total === 0 // nothing to save yet
+  const stale = day.saved && (Math.abs(num(day.saved.merka_wood_ghs) - day.credit.total) >= 0.005 || Math.abs(num(day.saved.meter_amount_ghs) - day.meter) >= 0.02)
+
+  const save = async () => {
+    setSaving(true)
+    try {
+      const body = Object.fromEntries(CHANNELS.map(c => [c.key, num(form[c.key])]))
+      if (day.saved) await api.put(`/sales/${day.saved.id}`, body)
+      else await api.post('/sales', { ...body, entry_date: day.date })
+      setDirty(false)
+      showToast('success', `Sales ${day.saved ? 'updated' : 'saved'}`, dayShort(day.date))
+      onSaved()
+    } catch (err) { showToast('error', 'The sales were not saved', errorText(err)) }
+    finally { await reload(); setSaving(false) }
+  }
+  return (<>
+    {!day.hasMeter && <div className="notice warn"><Warning size={20} weight="fill" /><div><strong>No meter readings for this date yet</strong><p>There is nothing to check these sales against. <Link to={`/meter?date=${day.date}`}>Enter the meter readings</Link> first.</p></div></div>}
+    {stale && <div className="notice warn"><Warning size={20} weight="fill" /><div><strong>The meters or credit sales changed after this day was saved</strong><p>Saved with meter sales of {ghs(day.saved.meter_amount_ghs)} and credit of {ghs(day.saved.merka_wood_ghs)}. They are now {ghs(day.meter)} and {ghs(day.credit.total)}. Update the sales to use the new figures.</p></div></div>}
+    <div className="cols cols-wide" style={{ marginBottom: 0 }}>
+      <div className="form">
+        {CHANNELS.map(c => <NumberField key={c.key} label={c.label} hint={c.hint} unit="GHS" placeholder="0.00" value={form[c.key]} onChange={v => { setDirty(true); setForm(f => ({ ...f, [c.key]: v })) }} />)}
+      </div>
+      <div className="stack">
+        <Derived label="Credit sales" value={ghs(day.credit.total)} hint={day.credit.lines.filter(l => l.amount > 0).map(l => `${l.name} ${money(l.amount)}`).join(', ') || 'None recorded under Creditors for this date'} />
+        <Derived label="Sales by the meters" value={ghs(day.meter)} hint={day.rtt > 0 ? `After taking off ${litres(day.rtt, 2)} returned to the tank` : 'Fuel returned to the tank is never counted as a sale'} />
+      </div>
+    </div>
+    <div className="savebar">
+      <dl>
+        <div><dt>Sales book</dt><dd>{ghs(total)}</dd></div><div><dt>Meters</dt><dd>{ghs(day.meter)}</dd></div>
+        {!blank && <div><dt>{ok ? 'They agree' : gap < 0 ? 'Short by' : 'Over by'}</dt><dd className={ok ? 'is-up' : 'is-down'}>{ghs(Math.abs(gap))}</dd></div>}
+      </dl>
+      <div className="end">{dirty && <button className="btn" onClick={() => { setForm(start()); setDirty(false) }}>Undo changes</button>}
+        <button className="btn btn-primary" onClick={save} disabled={saving || blank}>{saving ? 'Saving' : day.saved ? 'Update sales' : 'Save sales'}</button></div>
+    </div>
+  </>)
+}
 
 export default function SalesBook() {
   const { showToast } = useToast()
-  const [sales, setSales] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [editingId, setEditingId] = useState(null)
-  const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7))
-  const [form, setForm] = useState({
-    entry_date: new Date().toISOString().split('T')[0],
-    physical_cash_ghs: '0',
-    coupons_ghs: '0',
-    gocard_ghs: '0',
-    momo_ghs: '0',
-    merka_wood_ghs: '0',
-    genset_ghs: '0',
-    lubricant_ghs: '0',
-    meter_amount_ghs: ''
-  })
-  // Informational only — RTT litres for the selected date, so the form can
-  // show *why* meter_amount_ghs (fetched from the server, already net of
-  // RTT value) is lower than the raw meter total would suggest. The GHS
-  // value of RTT is deliberately not recomputed here — that logic lives
-  // once, server-side, in deriveMeterAmount() (server/routes/sales.js) —
-  // duplicating a price lookup here risks it drifting out of sync.
-  const [rttLitresToday, setRttLitresToday] = useState(0)
-  // Per-creditor credit lines for the selected date, derived from
-  // credit_sales (Creditors screen). Display only: the server recomputes the
-  // stored total itself on save (deriveCreditTotal(), server/routes/sales.js).
-  const [creditLines, setCreditLines] = useState([])
-  // Date the current creditLines were loaded for. "Loaded" is derived from
-  // it (below) rather than a flag that has to be reset inside the effect.
-  const [creditLinesFor, setCreditLinesFor] = useState(null)
-  // Date a credit-sales load failed for (derived the same way), plus a
-  // counter the Retry button bumps to re-run the load.
-  const [creditFailedFor, setCreditFailedFor] = useState(null)
-  const [creditReloadKey, setCreditReloadKey] = useState(0)
-  // Stored credit total of the row being edited, to flag if it no longer
-  // matches what Creditors says for that date.
-  const [editedStoredCredit, setEditedStoredCredit] = useState(null)
-
-  const creditLinesLoaded = creditLinesFor === form.entry_date
-  const creditLoadFailed = creditFailedFor === form.entry_date
-
-  const startDate = `${selectedMonth}-01`
-  const endDate = new Date(new Date(startDate).getFullYear(), new Date(startDate).getMonth() + 1, 0)
-    .toISOString().split('T')[0]
-
-  useEffect(() => {
-    loadData()
-  }, [selectedMonth])
-
-  const loadData = async () => {
-    setLoading(true)
-    try {
-      const res = await api.get(`/sales?start_date=${startDate}&end_date=${endDate}`)
-      setSales(res.data)
-    } catch (err) {
-      console.error(err)
-    } finally {
-      setLoading(false)
-    }
+  const confirm = useConfirm()
+  const [date, setDate] = useEntryDate()
+  const [month, setMonth] = useMonth()
+  const day = useData(() => loadDay(date), date)
+  const range = monthRange(month)
+  const list = useData(() => api.get('/sales', { params: { start_date: range.start, end_date: range.end } }).then(r => r.data), month)
+  const remove = async (r) => {
+    if (!await confirm({ title: 'Delete this day’s sales?', body: `${dayLong(r.entry_date)}, ${ghs(r.total_sales_ghs)}. The meter readings and credit sales stay. This cannot be undone.`, action: 'Delete sales' })) return
+    try { await api.delete(`/sales/${r.id}`); showToast('success', 'Sales deleted', dayShort(r.entry_date)); list.reload(); day.reload() }
+    catch (err) { showToast('error', 'Could not delete the sales', errorText(err)) }
   }
-
-  // Auto-fill the per-creditor credit lines from credit sales, and meter amount from pump readings,
-  // for whichever date is selected — not just today
-  useEffect(() => {
-    // `cancelled` stops a slow response for a previous date from landing
-    // after the user has already moved to another one.
-    let cancelled = false
-    Promise.all([
-      api.get('/creditors'),
-      api.get(`/creditors/credit-sales?start_date=${form.entry_date}&end_date=${form.entry_date}`),
-    ]).then(([cRes, csRes]) => {
-      if (cancelled) return
-      const { lines, total } = buildCreditLines(cRes.data, csRes.data)
-      setCreditLines(lines)
-      setCreditLinesFor(form.entry_date)
-      setForm(p => ({ ...p, merka_wood_ghs: total.toFixed(2) }))
-    }).catch(() => {
-      if (cancelled) return
-      // Surface it in the field (with a Retry button), rather than leaving it
-      // on "Loading..." forever. The server works out the credit total itself when saving, so this only
-      // affects the preview — saving stays possible.
-      setCreditFailedFor(form.entry_date)
-      setForm(p => ({ ...p, merka_wood_ghs: '0' }))
-    })
-
-    // meter_amount_ghs here is a client-side preview, recomputed
-    // authoritatively server-side at save time — that server figure is
-    // what's actually stored. To match the server's net-of-RTT figure
-    // without a second fuel_prices lookup (one source of truth for price,
-    // not two that could drift), each row's own effective price is derived
-    // from data the row already carries: amount_ghs was computed server
-    // side as litres_sold × price, so amount_ghs / litres_sold *is* that
-    // exact price for that row's date and fuel type — the same value
-    // deriveMeterAmount() would independently look up. Rows with
-    // litres_sold of 0 can't yield a price this way; RTT on a zero-litres
-    // row (rare) isn't deducted from this preview, so it can read slightly
-    // high in that edge case — the saved figure is still correct either
-    // way since the server does its own independent calculation.
-    api.get(`/meter?start_date=${form.entry_date}&end_date=${form.entry_date}`)
-      .then(res => {
-        const rows = res.data || []
-        const gross = rows.reduce((s, r) => s + parseFloat(r.amount_ghs || 0), 0)
-        const rttLitres = rows.reduce((s, r) => s + parseFloat(r.rtt_litres || 0), 0)
-        const rttValue = rows.reduce((s, r) => {
-          const litres = parseFloat(r.litres_sold || 0)
-          const rtt = parseFloat(r.rtt_litres || 0)
-          if (rtt <= 0 || litres <= 0) return s
-          const impliedPrice = parseFloat(r.amount_ghs || 0) / litres
-          return s + rtt * impliedPrice
-        }, 0)
-        if (cancelled) return
-        setForm(p => ({ ...p, meter_amount_ghs: (gross - rttValue).toFixed(2) }))
-        setRttLitresToday(rttLitres)
-      }).catch(() => {})
-    return () => { cancelled = true }
-  }, [form.entry_date, creditReloadKey])
-
-  const emptyForm = () => ({
-    entry_date: new Date().toISOString().split('T')[0],
-    physical_cash_ghs: '0',
-    coupons_ghs: '0', gocard_ghs: '0', momo_ghs: '0',
-    merka_wood_ghs: '0', genset_ghs: '0', lubricant_ghs: '0',
-    meter_amount_ghs: ''
-  })
-
-  const handleSave = async () => {
-    // Only block while the load is still in flight. If it FAILED, saving is
-    // still correct (the server derives the credit total), so don't lock the
-    // whole day's entry behind a preview request.
-    if (!creditLinesLoaded && !creditLoadFailed) {
-      showToast('error', 'Credit sales still loading', 'Wait a moment, then save again')
-      return
-    }
-    setSaving(true)
-    try {
-      if (editingId) {
-        await api.put(`/sales/${editingId}`, form)
-        showToast('success', 'Sales entry updated', form.entry_date)
-        setEditingId(null)
-        setEditedStoredCredit(null)
-      } else {
-        await api.post('/sales', form)
-        showToast('success', 'Sales entry saved', form.entry_date)
-      }
-      setForm(emptyForm())
-      await loadData()
-    } catch (err) {
-      showToast('error', 'Save failed', err.response?.data?.error)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleEdit = (row) => {
-    setEditingId(row.id)
-    setEditedStoredCredit(parseFloat(row.merka_wood_ghs || 0))
-    setForm({
-      entry_date: row.entry_date,
-      physical_cash_ghs: String(row.physical_cash_ghs || 0),
-      coupons_ghs: String(row.coupons_ghs || 0),
-      gocard_ghs: String(row.gocard_ghs || 0),
-      momo_ghs: String(row.momo_ghs || 0),
-      // If this is already the selected date the date effect won't re-run,
-      // so take the live Creditors total now; otherwise the effect sets it
-      // as soon as the new date's credit sales load.
-      merka_wood_ghs: row.entry_date === form.entry_date
-        ? creditLines.reduce((sum, l) => sum + l.amount, 0).toFixed(2)
-        : String(row.merka_wood_ghs || 0),
-      genset_ghs: String(row.genset_ghs || 0),
-      lubricant_ghs: String(row.lubricant_ghs || 0),
-      meter_amount_ghs: String(row.meter_amount_ghs || 0),
-    })
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  const handleCancelEdit = () => {
-    setEditingId(null)
-    setEditedStoredCredit(null)
-    setForm(emptyForm())
-  }
-
-  const handleDelete = async (id, date) => {
-    if (!confirm(`Delete the sales entry for ${date}? This cannot be undone.`)) return
-    try {
-      await api.delete(`/sales/${id}`)
-      showToast('success', 'Sales entry deleted', date)
-      if (editingId === id) handleCancelEdit()
-      await loadData()
-    } catch (err) {
-      showToast('error', 'Delete failed', err.response?.data?.error)
-    }
-  }
-
-  const channels = [
-    { key: 'physical_cash_ghs', label: 'Physical cash', hint: 'Till-counted cash for the day — previously untracked here, which is why variance ran persistently negative' },
-    { key: 'coupons_ghs', label: 'Coupons', hint: 'Revenue from coupon sales today — separate from Banking\'s coupon deposit, which reconciles against this' },
-    { key: 'gocard_ghs', label: 'GoCard' },
-    { key: 'momo_ghs', label: 'MoMo' },
-    { key: 'merka_wood_ghs', label: 'Credit sales', credit: true },
-    { key: 'genset_ghs', label: 'Genset' },
-    { key: 'lubricant_ghs', label: 'Lubricant' },
-  ]
-
-  const total = channels.reduce((s, ch) => s + (parseFloat(form[ch.key]) || 0), 0)
-  const variance = total - (parseFloat(form.meter_amount_ghs) || 0)
-
-  // Monthly totals
-  const monthlyTotals = channels.reduce((acc, ch) => {
-    acc[ch.key] = sales.reduce((s, row) => s + parseFloat(row[ch.key] || 0), 0)
-    return acc
-  }, {})
-  const monthlyTotal = sales.reduce((s, row) => s + parseFloat(row.total_sales_ghs || 0), 0)
-
-
-  // Available months
-  const months = []
-  for (let i = 0; i < 6; i++) {
-    const d = new Date()
-    d.setMonth(d.getMonth() - i)
-    months.push(d.toISOString().slice(0, 7))
-  }
-
-  if (loading) return <div className="loading-screen">Loading sales book...</div>
-
   return (
-    <div>
-      <div className="page-header">
-        <div><h2>Sales Book</h2><p>Daily revenue by channel · RTT excluded from all totals</p></div>
-        <div className="page-header-actions">
-          <div style={{ display: 'flex', gap: 4 }}>
-            {months.map(m => (
-              <button key={m} className={`btn btn-sm ${selectedMonth === m ? 'btn-primary' : 'btn-ghost'}`}
-                onClick={() => setSelectedMonth(m)}>
-                {new Date(m + '-01').toLocaleString('default', { month: 'short' })}
-              </button>
-            ))}
-          </div>
+    <Page title="Sales book" lead="What was taken in each way of paying, checked against the meters.">
+      <Sheet>
+        <div className="toolbar" style={{ marginBottom: 18 }}>
+          <TextField label="Date entered" type="date" max={today()} value={date} onChange={setDate} />
+          <p className="covers">Covers sales on {dayLong(addDays(date, -1))}</p>{day.data?.date === date && day.data.saved && <p className="covers"><Tag tone="good">Saved</Tag></p>}
         </div>
-      </div>
-
-      <div className="alert alert-info mb-16">
-        <div className="alert-body">
-          <div className="alert-title">RTT is excluded from all revenue totals</div>
-          <div className="alert-desc">Return to Tank is a stock event only. It never appears in any sales figure.</div>
-        </div>
-      </div>
-
-      <div className="grid-2 mb-16">
-        {/* Daily entry form */}
-        <div className="card">
-          <div className="card-header">
-            <div className="card-title">{editingId ? `Editing entry — ${form.entry_date}` : `Daily entry — ${form.entry_date}`}</div>
-            {editingId && <span className="badge badge-amber">Editing</span>}
-          </div>
-          <div className="form-group" style={{ marginBottom: 14, maxWidth: 220 }}>
-            <label className="form-label">Date</label>
-            <input className="form-input" type="date" value={form.entry_date} disabled={!!editingId}
-              onChange={e => setForm(p => ({ ...p, entry_date: e.target.value }))} />
-            {editingId && <span className="form-hint">Date can't be changed while editing — delete and re-create instead</span>}
-          </div>
-          <div className="form-row">
-            {channels.filter(ch => !ch.credit).map(ch => (
-              <div key={ch.key} className="form-group">
-                <label className="form-label">{ch.label} (GHS)</label>
-                <input
-                  className={`form-input ${ch.auto ? 'is-auto' : ''}`}
-                  type="number"
-                  value={form[ch.key]}
-                  onChange={e => !ch.auto && setForm(p => ({ ...p, [ch.key]: e.target.value }))}
-                  readOnly={ch.auto}
-                />
-                {ch.auto && <span className="form-hint">Auto-filled from Creditors</span>}
-                {ch.hint && <span className="form-hint">{ch.hint}</span>}
-              </div>
-            ))}
-          </div>
-          {/* Credit sales — ONE auto-filled figure: every creditor's credit
-              for the day, added up from the Creditors screen. */}
-          <div className="form-group" style={{ marginBottom: 14, maxWidth: 220 }}>
-            <label className="form-label">Credit sales (GHS)</label>
-            <input className="form-input is-auto" value={creditLinesLoaded ? (parseFloat(form.merka_wood_ghs) || 0).toFixed(2) : creditLoadFailed ? 'Not loaded' : 'Loading...'} readOnly />
-            {creditLoadFailed ? (
-              <span className="form-error">
-                Couldn't load credit sales — totals above exclude credit (saving still adds it).{' '}
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setCreditFailedFor(null); setCreditReloadKey(k => k + 1) }}>Retry</button>
-              </span>
-            ) : (
-              <span className="form-hint">All creditors, from Creditors screen</span>
-            )}
-          </div>
-          {editingId && creditLinesLoaded && editedStoredCredit !== null && Math.abs(editedStoredCredit - (parseFloat(form.merka_wood_ghs) || 0)) >= 0.005 && (
-            <div className="alert alert-warning" style={{ marginBottom: 14 }}>
-              <div className="alert-body">
-                <div className="alert-title">This entry's credit total differs from Creditors</div>
-                <div className="alert-desc">Saved: GHS {editedStoredCredit.toFixed(2)} &middot; Creditors now says: GHS {(parseFloat(form.merka_wood_ghs) || 0).toFixed(2)}. Saving will update the entry to the Creditors figure.</div>
-              </div>
-            </div>
-          )}
-          <div className="form-group" style={{ marginBottom: 14, maxWidth: 220 }}>
-            <label className="form-label">Meter amount (GHS)</label>
-            <input className="form-input is-auto" type="number" value={form.meter_amount_ghs}
-              readOnly placeholder="From meter book" />
-            <span className="form-hint">Locked — always the true sum from Meter Book for this date, not editable. This is the number the whole Sales Book cross-check exists to protect.</span>
-          </div>
-
-          {/* Totals summary */}
-          <div style={{ background: 'var(--navy-light)', border: '1px solid var(--navy-border)', borderRadius: 'var(--r-md)', padding: 14, marginBottom: 12 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 10 }}>
-              <div style={{ textAlign: 'center' }}>
-                <div style={{ fontSize: 10, color: 'var(--text-3)', textTransform: 'uppercase', marginBottom: 4 }}>Total sales</div>
-                <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--navy)' }}>GHS {total.toFixed(2)}</div>
-              </div>
-              <div style={{ textAlign: 'center' }}>
-                <div style={{ fontSize: 10, color: 'var(--text-3)', textTransform: 'uppercase', marginBottom: 4 }}>Meter amount</div>
-                <div className="td-calc" style={{ fontSize: 18, fontWeight: 700 }}>GHS {parseFloat(form.meter_amount_ghs || 0).toFixed(2)}</div>
-              </div>
-              <div style={{ textAlign: 'center' }}>
-                <div style={{ fontSize: 10, color: 'var(--text-3)', textTransform: 'uppercase', marginBottom: 4 }}>Variance</div>
-                <div style={{ fontSize: 18, fontWeight: 700, color: variance >= 0 ? 'var(--green)' : 'var(--red)' }}>
-                  {variance >= 0 ? '+' : ''}GHS {variance.toFixed(2)}
-                </div>
-              </div>
-            </div>
-            <div style={{ textAlign: 'center', padding: 8, background: variance >= 0 ? 'var(--green-subtle)' : 'var(--red-subtle)', border: `1px solid ${variance >= 0 ? 'var(--green-border)' : 'var(--red-border)'}`, borderRadius: 'var(--r-sm)' }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: variance >= 0 ? 'var(--green)' : 'var(--red)' }}>
-                {Math.abs(variance) < 10 ? 'Within tolerance' : variance > 0 ? 'Sales exceed meter — verify' : 'Meter exceeds sales — verify'}
-              </span>
-            </div>
-          </div>
-
-          {/* RTT deduction line — real value, not a placeholder. RTT litres
-              were metered (and so are already inside the gross meter total)
-              but physically went back into the tank, not home with a
-              customer — their value is subtracted from meter_amount_ghs
-              server-side (deriveMeterAmount(), server/routes/sales.js)
-              before this form's variance is computed. */}
-          <div style={{ padding: '8px 10px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: 11, color: 'var(--text-3)' }}>RTT (Return to Tank) returned today — stock event, value already deducted from Meter amount above</span>
-            <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-3)' }}>{rttLitresToday.toFixed(2)} L</span>
-          </div>
-
-          <div style={{ display: 'flex', gap: 8 }}>
-            {editingId && (
-              <button className="btn btn-ghost" onClick={handleCancelEdit}>Cancel</button>
-            )}
-            <button className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }}
-              onClick={handleSave} disabled={saving}>
-              <i className="ph ph-floppy-disk"></i> {saving ? 'Saving...' : editingId ? 'Update sales entry' : 'Save sales entry'}
-            </button>
-          </div>
-        </div>
-
-        {/* Monthly channel totals */}
-        <div className="card">
-          <div className="card-header">
-            <div className="card-title">
-              {new Date(selectedMonth + '-01').toLocaleString('default', { month: 'long' })} {new Date(selectedMonth + '-01').getFullYear()} — Channel totals
-            </div>
-          </div>
-          <table>
-            <thead><tr><th>Channel</th><th>Month total (GHS)</th><th>%</th></tr></thead>
-            <tbody>
-              {channels.map(ch => (
-                <tr key={ch.key}>
-                  <td>{ch.label}</td>
-                  <td className="td-calc">{monthlyTotals[ch.key].toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                  <td>{monthlyTotal > 0 ? Math.round((monthlyTotals[ch.key] / monthlyTotal) * 100) : 0}%</td>
-                </tr>
-              ))}
-              <tr className="tr-total">
-                <td><strong>Grand total</strong></td>
-                <td className="td-calc"><strong>{monthlyTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></td>
-                <td><strong>100%</strong></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Monthly history table */}
-      <div className="card">
-        <div className="card-header">
-          <div className="card-title">
-            {new Date(selectedMonth + '-01').toLocaleString('default', { month: 'long' })} {new Date(selectedMonth + '-01').getFullYear()} — Daily view
-          </div>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th><th>Cash</th><th>Coupons</th><th>GoCard</th><th>MoMo</th>
-                <th>Credit</th><th>Genset</th><th>Lubricant</th>
-                <th>Total sales</th><th>Meter amt</th><th>Variance</th><th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sales.map(s => (
-                <tr key={s.id}>
-                  <td>{s.entry_date}</td>
-                  <td className="td-calc">{parseFloat(s.physical_cash_ghs || 0).toFixed(2)}</td>
-                  <td className="td-calc">{parseFloat(s.coupons_ghs).toFixed(2)}</td>
-                  <td className="td-calc">{parseFloat(s.gocard_ghs).toFixed(2)}</td>
-                  <td className="td-calc">{parseFloat(s.momo_ghs).toFixed(2)}</td>
-                  <td className="td-calc">{parseFloat(s.merka_wood_ghs).toFixed(2)}</td>
-                  <td className="td-calc">{parseFloat(s.genset_ghs).toFixed(2)}</td>
-                  <td className="td-calc">{parseFloat(s.lubricant_ghs).toFixed(2)}</td>
-                  <td className="td-calc" style={{ fontWeight: 700 }}>GHS {parseFloat(s.total_sales_ghs).toFixed(2)}</td>
-                  <td className="td-calc">{parseFloat(s.meter_amount_ghs).toFixed(2)}</td>
-                  <td>
-                    <span className={`badge ${parseFloat(s.variance_ghs) >= 0 ? 'badge-green' : 'badge-red'}`}>
-                      {parseFloat(s.variance_ghs) >= 0 ? '+' : ''}{parseFloat(s.variance_ghs).toFixed(2)}
-                    </span>
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      <button className="btn btn-ghost btn-sm" onClick={() => handleEdit(s)}><i className="ph ph-pencil-simple"></i></button>
-                      <button className="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={() => handleDelete(s.id, s.entry_date)}><i className="ph ph-trash"></i></button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {sales.length === 0 && (
-                <tr><td colSpan={12} style={{ textAlign: 'center', color: 'var(--text-3)', padding: 24 }}>No entries for this month</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+        <Load from={{ ...day, data: day.data?.date === date ? day.data : null }}>{d => <DayEntry key={date} day={d} reload={day.reload} onSaved={list.reload} />}</Load>
+      </Sheet>
+      <Sheet title={monthName(month)} aside={<><MonthPicker value={month} onChange={setMonth} />
+        <CsvButton disabled={!list.data?.length} onClick={() => downloadCsv(`sales-book-${month}.csv`, [['Date entered', 'entry_date'], ...ALL.map(c => [c.label, c.key]), ['Total', 'total_sales_ghs'], ['Meters', 'meter_amount_ghs'], ['Difference', 'variance_ghs']], list.data)} /></>}>
+        <Load from={list}>
+          {rows => rows.length === 0 ? <Empty title="No sales entered this month" /> : (<>
+            <div className="cols cols-wide"><div><h3>How customers paid</h3><Bars rows={ALL.map(c => ({ label: c.label, value: sum(rows, c.key) })).filter(c => c.value > 0).sort((a, b) => b.value - a.value)} /></div>
+              <dl className="figures" style={{ gridTemplateColumns: '1fr' }}><div><dt>Total sales</dt><dd>{ghs(sum(rows, 'total_sales_ghs'))}</dd><small>{rows.length} days entered</small></div><div><dt>Against the meters</dt><dd className={sum(rows, 'variance_ghs') < -TOLERANCE ? 'is-down' : ''}>{signed(sum(rows, 'variance_ghs'))}</dd><small>{rows.filter(r => Math.abs(num(r.variance_ghs)) > TOLERANCE).length} days differ by more than {ghs(TOLERANCE, 0)}</small></div></dl></div>
+            <div className="table-wrap"><table>
+              <thead><tr><th>Date entered</th>{ALL.map(c => <th key={c.key} className="n">{c.label}</th>)}<th className="n">Total</th><th className="n">Meters</th><th className="n">Difference</th><th><span className="sr-only">Actions</span></th></tr></thead>
+              <tbody>{rows.map(r => (
+                <tr key={r.id} className={r.entry_date === date ? 'is-editing' : ''}><td className="d">{dayShort(r.entry_date)}</td>{ALL.map(c => <td key={c.key} className="n">{num(r[c.key]) ? money(r[c.key]) : ''}</td>)}
+                  <td className="n"><strong>{money(r.total_sales_ghs)}</strong></td><td className="n">{money(r.meter_amount_ghs)}</td><td className="n"><Variance value={r.variance_ghs} tolerance={TOLERANCE} /></td>
+                  <td><div className="row-actions"><button className="icon-btn" aria-label={`Edit ${dayShort(r.entry_date)}`} onClick={() => setDate(r.entry_date)}><PencilSimple size={18} /></button><button className="icon-btn is-danger" aria-label={`Delete ${dayShort(r.entry_date)}`} onClick={() => remove(r)}><Trash size={18} /></button></div></td></tr>
+              ))}</tbody>
+              <tfoot><tr><td>Total</td>{ALL.map(c => <td key={c.key} className="n">{money(sum(rows, c.key))}</td>)}<td className="n">{money(sum(rows, 'total_sales_ghs'))}</td><td className="n">{money(sum(rows, 'meter_amount_ghs'))}</td><td className="n">{signed(sum(rows, 'variance_ghs'))}</td><td /></tr></tfoot>
+            </table></div>
+          </>)}
+        </Load>
+      </Sheet>
+    </Page>
   )
 }

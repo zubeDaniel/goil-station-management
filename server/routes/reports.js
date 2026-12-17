@@ -3,6 +3,9 @@ const { fetchBanking } = require('../lib/bankDeposits');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOrManager } = require('../middleware/auth');
+const { dbError, fetchAll } = require('../lib/db');
+const { num, sumBy, pct, netOfRtt } = require('../lib/station');
+const { buildInsights, compareMonths } = require('../lib/reportInsights');
 
 // ── Report assembly — single source of truth ─────────────────────
 // Previously this logic existed in three places: this file (Section 5
@@ -16,10 +19,9 @@ const { authenticate, adminOrManager } = require('../middleware/auth');
 
 function monthDateRange(month) {
   const startDate = `${month}-01`;
-  const endDate = new Date(
-    new Date(startDate).getFullYear(),
-    new Date(startDate).getMonth() + 1, 0
-  ).toISOString().split('T')[0];
+  // UTC throughout: built from local time, this came out a day short on any
+  // machine whose clock is ahead of Ghana's.
+  const endDate = `${month}-${String(daysInMonthOf(month)).padStart(2, '0')}`;
   return { startDate, endDate };
 }
 
@@ -102,18 +104,23 @@ function lastNMonths(month, n) {
 // same month, or the trend chart and the KPI header would disagree.
 async function getMonthlyFuelRevenue(supabaseAdmin, month) {
   const { startDate, endDate } = monthDateRange(month);
-  const { data } = await supabaseAdmin
+  const { data, error } = await fetchAll(supabaseAdmin
     .from('pump_meter_readings')
-    .select('reading_date, fuel_type, amount_ghs, litres_sold')
+    .select('id, reading_date, fuel_type, amount_ghs, litres_sold')
     .gte('reading_date', shiftDateForward(startDate))
-    .lte('reading_date', shiftDateForward(endDate));
-  const rows = data || [];
+    .lte('reading_date', shiftDateForward(endDate)));
+  if (error) throw new Error(`Trend for ${month}: ${error.message}`);
+  return summariseMonth(month, (data || []).map(r => ({ ...r, reading_date: shiftDateBack(r.reading_date) })));
+}
+
+// `rows` carry business dates (already shifted back a day).
+function summariseMonth(month, rows) {
   const sum = (fuel, field) => rows.filter(r => r.fuel_type === fuel).reduce((s, r) => s + parseFloat(r[field] || 0), 0);
   // sxp/dxp stay revenue (the existing chart reads them); litres and the
   // count of reported business days were added for the volume-trend callout —
   // revenue alone is distorted by NPA price changes, and `days` lets a
   // partial (in-progress) month be compared per reported day, not per month.
-  const days = new Set(rows.map(r => shiftDateBack(r.reading_date))).size;
+  const days = new Set(rows.map(r => r.reading_date)).size;
   return { month, sxp: sum('SXP', 'amount_ghs'), dxp: sum('DXP', 'amount_ghs'), sxp_litres: sum('SXP', 'litres_sold'), dxp_litres: sum('DXP', 'litres_sold'), days };
 }
 
@@ -132,19 +139,18 @@ const FLAG_THRESHOLDS = {
 // Deterministic, rule-based — no AI narration (matches what was agreed:
 // deterministic only, PDF only). Every flag here traces to a specific
 // number already computed elsewhere in this file; nothing is generated.
-function computeFlags({ current, previousSection5, salesBookComparable = true, salesBookGap = null, creditors, compliance, today, isCurrentMonth }) {
+function computeFlags({ current, previousSection5, comparison = null, salesBookComparable = true, salesBookGap = null, creditors, compliance, today, isCurrentMonth }) {
   const flags = [];
 
   // Month-on-month is led by LITRES: a dealer is paid per litre, and litres do not depend on
   // which Sales Book channels were being recorded or on NPA price moves.
-  if (previousSection5 && previousSection5.total_litres > 0) {
-    const litresDelta = (current.section5_consolidated.total_litres - previousSection5.total_litres) / previousSection5.total_litres;
-    if (Math.abs(litresDelta) >= FLAG_THRESHOLDS.volumeSwingPct) {
-      flags.push({
-        severity: litresDelta > 0 ? 'positive' : 'warning',
-        message: `Litres dispensed ${litresDelta > 0 ? 'up' : 'down'} ${Math.abs(litresDelta * 100).toFixed(1)}% vs last month`,
-      });
-    }
+  const litresChange = comparison && comparison.available ? comparison.metrics.total_litres.change_pct : null;
+  const basis = comparison && comparison.basis === 'per_day' ? ' per trading day' : '';
+  if (litresChange !== null && Math.abs(litresChange) >= FLAG_THRESHOLDS.volumeSwingPct * 100) {
+    flags.push({
+      severity: litresChange > 0 ? 'positive' : 'warning',
+      message: `Litres dispensed${basis} ${litresChange > 0 ? 'up' : 'down'} ${Math.abs(litresChange).toFixed(1)}% vs last month`,
+    });
   }
 
   // Sales Book revenue is compared only when both months recorded the same channels. The cash
@@ -157,11 +163,12 @@ function computeFlags({ current, previousSection5, salesBookComparable = true, s
         message: `Sales Book revenue is not compared with last month: ${salesBookGap || 'the two months do not record the same channels (one has no cash entries)'}, so the totals are not like-for-like. Compare litres instead.`,
       });
     } else {
-      const delta = (current.section5_consolidated.total_revenue - previousSection5.total_revenue) / previousSection5.total_revenue;
+      const change = comparison && comparison.available ? comparison.metrics.total_revenue?.change_pct : null;
+      const delta = (change ?? 0) / 100;
       if (Math.abs(delta) >= FLAG_THRESHOLDS.revenueSwingPct) {
         flags.push({
           severity: delta > 0 ? 'positive' : 'warning',
-          message: `Sales Book revenue ${delta > 0 ? 'up' : 'down'} ${Math.abs(delta * 100).toFixed(1)}% vs last month`,
+          message: `Sales Book revenue${basis} ${delta > 0 ? 'up' : 'down'} ${Math.abs(delta * 100).toFixed(1)}% vs last month`,
         });
       }
     }
@@ -372,8 +379,8 @@ async function assembleReport(supabaseAdmin, month, frozen = null) {
     meterRes, salesRes, bankingRes,
     creditRes, expensesRes, tankRes
   ] = await Promise.all([
-    supabaseAdmin.from('pump_meter_readings').select('*').gte('reading_date', laggedStart).lte('reading_date', laggedEnd).order('reading_date', { ascending: true }).order('pump_id', { ascending: true }).order('fuel_type', { ascending: true }),
-    supabaseAdmin.from('sales_book').select('*').gte('entry_date', laggedStart).lte('entry_date', laggedEnd).order('entry_date', { ascending: true }),
+    fetchAll(supabaseAdmin.from('pump_meter_readings').select('*').gte('reading_date', laggedStart).lte('reading_date', laggedEnd).order('reading_date', { ascending: true }).order('pump_id', { ascending: true }).order('fuel_type', { ascending: true })),
+    fetchAll(supabaseAdmin.from('sales_book').select('*').gte('entry_date', laggedStart).lte('entry_date', laggedEnd).order('entry_date', { ascending: true })),
     // fetchBanking returns each day's row plus nib_deposits / umb_deposits arrays
     // (one entry per physical deposit slip) for Section 3. nib_ghs / umb_momo_ghs /
     // total_banked_ghs are unchanged, so Sections 5 and 12 read exactly as before.
@@ -390,16 +397,23 @@ async function assembleReport(supabaseAdmin, month, frozen = null) {
     // deleted_at column at all (sales_book and banking hard-delete; meter
     // readings have no delete route) — do not add this filter to those,
     // it would throw a SQL error against a column that doesn't exist.
-    supabaseAdmin.from('credit_sales').select('*, creditors(name)').gte('sale_date', laggedStart).lte('sale_date', laggedEnd).is('deleted_at', null).order('sale_date', { ascending: true }),
-    supabaseAdmin.from('expenses').select('*').gte('expense_date', startDate).lte('expense_date', endDate).is('deleted_at', null).order('expense_date', { ascending: true }),
+    fetchAll(supabaseAdmin.from('credit_sales').select('*, creditors(name)').gte('sale_date', laggedStart).lte('sale_date', laggedEnd).is('deleted_at', null).order('sale_date', { ascending: true })),
+    fetchAll(supabaseAdmin.from('expenses').select('*').gte('expense_date', startDate).lte('expense_date', endDate).is('deleted_at', null).order('expense_date', { ascending: true })),
     // ORDER BY here is not cosmetic — summarizeStockMovement() below reads
     // rows[0] as "opening stock" and rows[length-1] as "closing stock".
     // Without a guaranteed date order, both are whatever the DB happened to
     // return first/last (insertion order), not actually day-1 and day-N.
     // This was already true before consolidation — moving it here just
     // means it's now wrong (or right) in exactly one place instead of two.
-    supabaseAdmin.from('tank_stock').select('*').gte('stock_date', laggedStart).lte('stock_date', laggedEnd).order('stock_date', { ascending: true }),
+    fetchAll(supabaseAdmin.from('tank_stock').select('*').gte('stock_date', laggedStart).lte('stock_date', laggedEnd).order('stock_date', { ascending: true })),
   ]);
+
+  // A failed read used to be treated as "no rows", so a dropped connection could
+  // print a month with GHS 0 sales. A report is either complete or not produced.
+  const reads = { 'meter book': meterRes, 'sales book': salesRes, banking: bankingRes, 'credit sales': creditRes, expenses: expensesRes, 'tank stock': tankRes };
+  for (const [name, r] of Object.entries(reads)) {
+    if (r.error) throw new Error(`Could not read ${name} for ${month}: ${r.error.message}`);
+  }
 
   // Relabel the lagged tables' rows back onto business dates now that the
   // query window has done its job — everything downstream (totals, section
@@ -465,6 +479,7 @@ async function assembleReport(supabaseAdmin, month, frozen = null) {
     },
     section6_stock_movement: tankStock,
     section6_summary: summarizeStockMovement(tankStock),
+    expenses_detail: expenses,
     section7_dealer_margin: {
       daily: meterReadings,
       total_litres: totalLitres,
@@ -499,24 +514,10 @@ const WEEKLY_PACE_BAND = 0.03;        // ±3%/week slope (relative to the mean) 
 const MIN_DAYS_FOR_WEEK_TREND = 3;    // a week bucket with fewer reported days is too thin to judge a trend by
 const COMPLIANCE_HORIZON_DAYS = 60;
 
-const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
-const sumBy = (rows, field) => rows.reduce((s, r) => s + num(r[field]), 0);
 const nf = (n, d = 2) => num(n).toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
 const signedNf = (n, d = 2) => {
   const v = Math.round(num(n) * 10 ** d) / 10 ** d;
   return `${v >= 0 ? '+' : '-'}${nf(Math.abs(v), d)}`;
-};
-const pct = (a, b) => (b > 0 ? (a / b) * 100 : null);
-// Meter amount_ghs = litres x price, and the meter counts litres that were
-// returned to the tank (RTT). On the real September data every day where the
-// Sales Book total sits below the meter total is an RTT day, by exactly
-// RTT litres x price. RTT is never revenue, so every NEW revenue figure uses
-// this net amount. (Litres stay "dispensed", as everywhere else in the report.)
-const netOfRtt = (r) => {
-  const litres = num(r.litres_sold);
-  const amount = num(r.amount_ghs);
-  const rtt = Math.min(Math.max(num(r.rtt_litres), 0), Math.max(litres, 0));
-  return litres > 0 ? amount - rtt * (amount / litres) : amount;
 };
 const isImplausibleMeterRow = (r) => num(r.litres_sold) > METER_LITRES_CEILING || num(r.litres_sold) < 0;
 
@@ -807,6 +808,7 @@ function computeBankingHealth({ salesBook, banking, month, payments, paymentsOk 
 
   const windows = [];
   let cumSales = 0, cumBanked = 0, run = null;
+  const series = []; // running totals, for the chart
   const closeRun = () => {
     if (run && run.days > BANKING_MIN_RUN_DAYS) windows.push({ from: run.from, to: run.to, days: run.days, peak_gap_ghs: run.peak });
     run = null;
@@ -816,6 +818,7 @@ function computeBankingHealth({ salesBook, banking, month, payments, paymentsOk 
       const date = `${month}-${String(d).padStart(2, '0')}`;
       cumSales += salesByDate[date] || 0;
       cumBanked += bankedByDate[date] || 0;
+      series.push({ date, expected: cumSales, banked: cumBanked });
       const gap = cumSales - cumBanked;
       if (gap > threshold) {
         if (!run) run = { from: date, to: date, days: 0, peak: 0 };
@@ -837,6 +840,7 @@ function computeBankingHealth({ salesBook, banking, month, payments, paymentsOk 
     avg_daily_sales: avgDaily,
     threshold_ghs: threshold,
     flagged_windows: windows,
+    series,
     note: 'Deposits made early next month for the last days of this month are not in this month, and early-month deposits may belong to last month. Every creditor payment is assumed to be deposited; a payment kept as cash would show as a shortfall.',
   };
 }
@@ -947,18 +951,18 @@ function buildExtraFlags({ variance, creditorExposure, banking, meterChecks, isC
     const first = meterChecks.implausible_rows[0];
     flags.push({
       severity: 'critical',
-      message: `Meter data: ${meterChecks.implausible_rows.length} implausible reading(s) (first: ${first.pump_id} ${first.fuel_type} on ${first.date}, ${nf(first.litres)} L). Totals include them as recorded - see Section 13.`,
+      message: `Meter data: ${meterChecks.implausible_rows.length} implausible reading(s) (first: ${first.pump_id} ${first.fuel_type} on ${first.date}, ${nf(first.litres)} L). Totals include them as recorded - see Checks.`,
     });
   }
   if (meterChecks.continuity_breaks.length > 0) {
     const first = meterChecks.continuity_breaks[0];
     flags.push({
       severity: 'warning',
-      message: `Meter continuity: ${meterChecks.continuity_breaks.length} break(s) where an opening reading differs from the prior closing (first: ${first.pump_id} ${first.fuel_type} on ${first.date}, jump ${signedNf(first.jump)}). A replaced meter would show here - see Section 13.`,
+      message: `Meter continuity: ${meterChecks.continuity_breaks.length} break(s) where an opening reading differs from the prior closing (first: ${first.pump_id} ${first.fuel_type} on ${first.date}, jump ${signedNf(first.jump)}). A replaced meter would show here - see Checks.`,
     });
   }
   if (variance && variance.available && variance.needs_review) {
-    flags.push({ severity: 'warning', message: `Unexplained tank variance after RTT: ${signedNf(variance.combined.unexplained)} L this month (above tolerance) - see Section 10.` });
+    flags.push({ severity: 'warning', message: `Unexplained tank variance after RTT: ${signedNf(variance.combined.unexplained)} L this month (above tolerance) - see Stock.` });
   }
   (creditorExposure.creditors || []).forEach(c => {
     if (c.direction === 'growing') {
@@ -975,7 +979,7 @@ function buildExtraFlags({ variance, creditorExposure, banking, meterChecks, isC
     const where = gd.length > 0
       ? ` The gap comes from ${gd.length === 1 ? 'this date' : 'these dates'}: ${gd.slice(0, 4).map(g => `${g.date} (${signedNf(g.gap)})`).join(', ')}${gd.length > 4 ? ` (+${gd.length - 4} more)` : ''}.`
       : '';
-    flags.push({ severity: 'warning', message: `Sales Book credit column (GHS ${d(creditorExposure.sales_book_merka)}) differs from recorded credit sales (GHS ${d(creditorExposure.total_credit_sales)}) by GHS ${d(Math.abs(creditorExposure.credit_source_gap))} - one was keyed wrong.${where} See Section 11.` });
+    flags.push({ severity: 'warning', message: `Sales Book credit column (GHS ${d(creditorExposure.sales_book_merka)}) differs from recorded credit sales (GHS ${d(creditorExposure.total_credit_sales)}) by GHS ${d(Math.abs(creditorExposure.credit_source_gap))} - one was keyed wrong.${where} See Credit.` });
   }
   (creditorExposure.creditors || []).forEach(c => {
     if (c.limit_missing) {
@@ -991,14 +995,14 @@ function buildExtraFlags({ variance, creditorExposure, banking, meterChecks, isC
   if (marginNote) flags.push({ severity: 'notice', message: marginNote });
   if (banking && banking.available && banking.flagged_windows.length > 0) {
     const w = banking.flagged_windows[0];
-    flags.push({ severity: 'warning', message: `Banking lagged sales: gap above one day of sales from ${w.from} to ${w.to} (peak GHS ${d(w.peak_gap_ghs)}) - see Section 12.` });
+    flags.push({ severity: 'warning', message: `Banking lagged sales: gap above one day of sales from ${w.from} to ${w.to} (peak GHS ${d(w.peak_gap_ghs)}) - see Money.` });
   }
   (meterChecks.fuel_zero_days || []).forEach(f => {
-    flags.push({ severity: 'warning', message: `No ${f.fuel_type} sales on any nozzle on ${f.dates.length} day(s) while the station traded - check whether ${f.tank || 'the tank'} ran out. See Section 13.` });
+    flags.push({ severity: 'warning', message: `No ${f.fuel_type} sales on any nozzle on ${f.dates.length} day(s) while the station traded - check whether ${f.tank || 'the tank'} ran out. See Checks.` });
   });
   const zeros = meterChecks.zero_nozzles.filter(n => n.zero_dates.length > 0);
   if (zeros.length > 0) {
-    flags.push({ severity: 'warning', message: `${zeros.length} nozzle(s) had no net sales on days the station traded (${zeros.map(n => `${n.pump_id} ${n.fuel_type}`).join(', ')}) - see Section 13.` });
+    flags.push({ severity: 'warning', message: `${zeros.length} nozzle(s) had no net sales on days the station traded (${zeros.map(n => `${n.pump_id} ${n.fuel_type}`).join(', ')}) - see Checks.` });
   }
   return flags;
 }
@@ -1060,7 +1064,7 @@ function buildEnhancements({ month, current, trend, creditors, payments, payment
   const cleanAverages = excluded > 0 ? computeVolumeAverages(cleanNet, month) : computeVolumeAverages(netMeter, month);
   const headlines = computeHeadlines({ meter: cleanNet, volumeAverages: cleanAverages, trend, month });
   if (excluded > 0) {
-    headlines.unshift({ key: 'excluded_rows', tone: 'warning', text: `${excluded} implausible meter reading(s) were left out of the callouts below (see Section 13). Report totals still include them as recorded.` });
+    headlines.unshift({ key: 'excluded_rows', tone: 'warning', text: `${excluded} implausible meter reading(s) were left out of the callouts below (see Checks). Report totals still include them as recorded.` });
   }
 
   return {
@@ -1137,7 +1141,7 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
       .from('generated_reports')
       .select('*')
       .order('report_month', { ascending: false });
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch reports' });
@@ -1157,7 +1161,9 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
     const { month } = req.params;
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'month must be YYYY-MM' });
     const prevMonth = previousMonthKey(month);
+    // The month itself and the one before are already read in full below.
     const trendMonths = lastNMonths(month, 6);
+    const olderMonths = trendMonths.filter(m => m !== month && m !== prevMonth);
     const { startDate, endDate } = monthDateRange(month);
     const today = new Date().toISOString().slice(0, 10);
 
@@ -1167,7 +1173,7 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
       loadFrozen(req.supabaseAdmin, prevMonth),
     ]);
 
-    const [current, previous, creditorsRes, complianceRes, deliveriesRes, paymentsRes, postCreditsRes, postPaymentsRes, priceRes, ...trendResults] = await Promise.all([
+    const [current, previous, creditorsRes, complianceRes, deliveriesRes, paymentsRes, postCreditsRes, postPaymentsRes, priceRes, ...olderTrend] = await Promise.all([
       assembleReport(req.supabaseAdmin, month, frozen),
       assembleReport(req.supabaseAdmin, prevMonth, frozenPrev),
       // creditors / compliance_certificates / creditor_payments all carry deleted_at — filtered.
@@ -1179,18 +1185,24 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
       // days [startDate, endDate], so the deliveries that feed them are the plain calendar month
       // delivery_date in [startDate, endDate] — a truck arriving on the last day of the month
       // belongs to the same month as the tank row that counts it.
-      req.supabaseAdmin.from('tanker_deliveries').select('delivery_date, fuel_type, tank_id, expected_litres, actual_litres, shortage_litres').gte('delivery_date', startDate).lte('delivery_date', endDate),
+      req.supabaseAdmin.from('tanker_deliveries').select('delivery_date, fuel_type, tank_id, bol_number, truck_registration, expected_litres, actual_litres, shortage_litres').gte('delivery_date', startDate).lte('delivery_date', endDate).order('delivery_date', { ascending: true }),
       // Payments are not part of the one-day entry lag (only meter / sales / credit_sales are).
       req.supabaseAdmin.from('creditor_payments').select('creditor_id, payment_date, amount_ghs').gte('payment_date', startDate).lte('payment_date', endDate).is('deleted_at', null),
       // Everything recorded AFTER the month, to rebuild the month-end creditor balance
       // from today's balance. credit_sales rides the one-day lag, payments do not.
-      req.supabaseAdmin.from('credit_sales').select('creditor_id, total_amount_ghs').gt('sale_date', shiftDateForward(endDate)).is('deleted_at', null),
-      req.supabaseAdmin.from('creditor_payments').select('creditor_id, amount_ghs').gt('payment_date', endDate).is('deleted_at', null),
+      fetchAll(req.supabaseAdmin.from('credit_sales').select('id, creditor_id, total_amount_ghs').gt('sale_date', shiftDateForward(endDate)).is('deleted_at', null)),
+      fetchAll(req.supabaseAdmin.from('creditor_payments').select('id, creditor_id, amount_ghs').gt('payment_date', endDate).is('deleted_at', null)),
       // fuel_prices is the approved price history (small table), read up to month-end so a row inside the month can be
       // compared with the price in force before it; select('*') so this still works if effective_time is absent.
       req.supabaseAdmin.from('fuel_prices').select('*').lte('effective_date', endDate).order('effective_date', { ascending: true }),
-      ...trendMonths.map(m => getMonthlyFuelRevenue(req.supabaseAdmin, m)),
+      ...olderMonths.map(m => getMonthlyFuelRevenue(req.supabaseAdmin, m)),
     ]);
+    const trendResults = [
+      ...olderTrend,
+      summariseMonth(prevMonth, previous.section1_fuel_sales),
+      summariseMonth(month, current.section1_fuel_sales),
+    ];
+    if (creditorsRes.error) throw new Error(`Could not read creditors: ${creditorsRes.error.message}`);
 
     const isCurrentMonth = month === today.slice(0, 7);
     const enh = buildEnhancements({
@@ -1215,8 +1227,20 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
     const salesBookComparable = prevCash === curCash;
     const salesBookGap = prevCash === curCash ? null
       : (prevCash ? 'this month\'s Sales Book has no cash entries yet' : 'last month\'s Sales Book has no cash entries');
+    const daysOf = (r) => new Set(r.section1_fuel_sales.filter(x => num(x.litres_sold) > 0).map(x => x.reading_date)).size;
+    const comparison = compareMonths({
+      current: current.section5_consolidated,
+      previous: previous.has_data ? previous.section5_consolidated : null,
+      currentDays: daysOf(current), previousDays: daysOf(previous),
+      salesBookComparable, isCurrentMonth,
+    });
+    const insights = buildInsights({
+      meter: current.section1_fuel_sales, sales: current.section2_sales_book, expenses: current.expenses_detail,
+      tankStock: current.section6_stock_movement, deliveries: deliveriesRes.data || [],
+      margin: current.dealer_margin_per_litre, isCurrentMonth, daysInMonth: daysInMonthOf(month),
+    });
     const flags = computeFlags({
-      current,
+      current, comparison,
       previousSection5: previous.has_data ? previous.section5_consolidated : null,
       salesBookComparable, salesBookGap,
       creditors: creditorsRes.data || [],
@@ -1249,12 +1273,16 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
         sales_book_comparable: salesBookComparable,
       },
       month_frozen: !!frozen,
+      is_current_month: isCurrentMonth,
+      comparison,
+      insights,
+      deliveries_detail: deliveriesRes.data || [],
       flags,
       revenue_trend: trendResults,
     });
   } catch (err) {
     console.error('Report error:', err);
-    res.status(500).json({ error: 'Failed to assemble report' });
+    res.status(500).json({ error: 'The report could not be put together because some records could not be read. Try again in a moment.' });
   }
 });
 

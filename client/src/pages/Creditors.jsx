@@ -1,657 +1,230 @@
-import { useState, useEffect } from 'react'
-import api from '../lib/api'
+import { useState } from 'react'
+import { ArrowCounterClockwise, PencilSimple, Plus, Printer } from '@phosphor-icons/react'
+import api, { errorText } from '../lib/api'
+import { dayLong, dayShort, dayYear, today } from '../lib/dates'
+import { downloadCsv, ghs, litres, money, num, percent, sum } from '../lib/format'
+import { priceOn } from '../lib/prices'
 import { useToast } from '../components/Toast'
+import { useConfirm } from '../components/Confirm'
+import { useData } from '../hooks/useData'
+import { CsvButton, Derived, Empty, Load, Modal, NumberField, Page, SelectField, Sheet, Tag, TextField } from '../components/ui'
+
+const blankSale = (creditor_id = '') => ({ sale_date: today(), creditor_id, sxp_litres: '', dxp_litres: '' })
+const blankPayment = () => ({ payment_date: today(), amount_ghs: '', payment_method: '', reference: '' })
+const METHODS = ['Cash', 'Bank transfer', 'Cheque', 'MoMo']
+
+function AddCreditor({ onClose, onSaved }) {
+  const { showToast } = useToast()
+  const [form, setForm] = useState({ name: '', contact_name: '', contact_phone: '', credit_limit_ghs: '' })
+  const [busy, setBusy] = useState(false)
+  const set = (k) => (v) => setForm(f => ({ ...f, [k]: v }))
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true)
+    try { await api.post('/creditors', form); showToast('success', 'Creditor added', form.name); onSaved(); onClose() }
+    catch (err) { showToast('error', 'The creditor was not added', errorText(err)); setBusy(false) }
+  }
+  return (
+    <Modal title="Add a creditor" onClose={onClose}>
+      <form onSubmit={save}><div className="form">
+        <TextField className="full" label="Company name" required maxLength={120} value={form.name} onChange={set('name')} />
+        <TextField label="Contact person" value={form.contact_name} onChange={set('contact_name')} /><TextField label="Phone" type="tel" value={form.contact_phone} onChange={set('contact_phone')} />
+        <NumberField className="full" label="Credit limit" unit="GHS" value={form.credit_limit_ghs} onChange={set('credit_limit_ghs')} hint="You are warned when the balance reaches 80% of this" />
+      </div><button className="btn btn-primary" style={{ marginTop: 18 }} disabled={busy}>{busy ? 'Adding' : 'Add creditor'}</button></form>
+    </Modal>
+  )
+}
+
+function EditLimit({ creditor, onClose, onSaved }) {
+  const { showToast } = useToast()
+  const [limit, setLimit] = useState(String(num(creditor.credit_limit_ghs) || ''))
+  const [busy, setBusy] = useState(false)
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true)
+    try { await api.put(`/creditors/${creditor.id}/credit-limit`, { credit_limit_ghs: num(limit) }); showToast('success', 'Credit limit changed', `${creditor.name}, ${ghs(limit, 0)}`); onSaved(); onClose() }
+    catch (err) { showToast('error', 'The limit was not changed', errorText(err)); setBusy(false) }
+  }
+  return (
+    <Modal title="Change credit limit" note={creditor.name} size="sm" onClose={onClose}>
+      <form className="stack" onSubmit={save}><NumberField label="Credit limit" unit="GHS" autoFocus value={limit} onChange={setLimit} hint="0 means no limit is set" /><button className="btn btn-primary" disabled={busy}>Save limit</button></form>
+    </Modal>
+  )
+}
+
+function Payment({ creditor, payment, onClose, onSaved }) {
+  const { showToast } = useToast()
+  const [form, setForm] = useState(() => (payment ? { payment_date: payment.payment_date, amount_ghs: String(num(payment.amount_ghs)), payment_method: payment.payment_method || '', reference: payment.reference || '' } : blankPayment()))
+  const [busy, setBusy] = useState(false)
+  const set = (k) => (v) => setForm(f => ({ ...f, [k]: v }))
+  const owed = num(creditor.current_balance_ghs) + (payment ? num(payment.amount_ghs) : 0)
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true)
+    try {
+      if (payment) await api.put(`/creditors/payments/${payment.id}`, form)
+      else await api.post('/creditors/payments', { ...form, creditor_id: creditor.id })
+      showToast('success', `Payment ${payment ? 'updated' : 'recorded'}`, `${ghs(form.amount_ghs)} from ${creditor.name}`)
+      onSaved(); onClose()
+    } catch (err) { showToast('error', 'The payment was not saved', errorText(err)); setBusy(false) }
+  }
+  return (
+    <Modal title={payment ? 'Edit payment' : 'Record a payment'} note={`${creditor.name} owes ${ghs(owed)}`} onClose={onClose}>
+      <form onSubmit={save}><div className="form">
+        <TextField label="Date received" type="date" max={today()} required value={form.payment_date} onChange={set('payment_date')} />
+        <NumberField label="Amount" unit="GHS" required value={form.amount_ghs} onChange={set('amount_ghs')} hint={num(form.amount_ghs) > owed + 0.005 ? `${ghs(num(form.amount_ghs) - owed)} more than is owed. The balance will stop at zero.` : undefined} />
+        <SelectField label="How it was paid" value={form.payment_method} onChange={set('payment_method')}><option value="">Not set</option>{METHODS.map(m => <option key={m}>{m}</option>)}</SelectField>
+        <TextField label="Reference" placeholder="Optional" maxLength={80} value={form.reference} onChange={set('reference')} />
+      </div><button className="btn btn-primary" style={{ marginTop: 18 }} disabled={busy || !(num(form.amount_ghs) > 0)}>{busy ? 'Saving' : payment ? 'Update payment' : 'Record payment'}</button></form>
+    </Modal>
+  )
+}
+
+// Sales and payments in the order they were recorded, with a running balance.
+function Statement({ creditor, sales, version, onClose, onEdit, onReverse }) {
+  const payments = useData(() => api.get('/creditors/payments', { params: { creditor_id: creditor.id } }).then(r => r.data), `${creditor.id}|${version}`)
+  return (
+    <Modal title={creditor.name} note={[creditor.contact_name, creditor.contact_phone, `Statement on ${dayYear(today())}`].filter(Boolean).join(', ')} size="lg" onClose={onClose}
+      footer={<><button className="btn" onClick={() => window.print()}><Printer size={18} /> Print</button><button className="btn btn-primary" onClick={onClose}>Close</button></>}>
+      <Load from={payments}>
+        {paid => {
+          const lines = [
+            ...sales.map(s => ({ id: s.id, date: s.sale_date, at: s.created_at, text: [num(s.sxp_litres) && `${litres(s.sxp_litres, 2)} Super`, num(s.dxp_litres) && `${litres(s.dxp_litres, 2)} Diesel`].filter(Boolean).join(', '), sale: num(s.total_amount_ghs) })),
+            ...paid.map(p => ({ id: p.id, date: p.payment_date, at: p.created_at, text: ['Payment', p.payment_method, p.reference].filter(Boolean).join(', '), payment: num(p.amount_ghs), raw: p })),
+          ].sort((a, b) => a.date.localeCompare(b.date) || String(a.at).localeCompare(String(b.at)))
+          const latest = lines.reduce((m, l) => (String(l.at) > String(m?.at || '') ? l : m), null)
+          let balance = 0
+          const rows = lines.map(l => { balance = Math.max(0, balance + (l.sale || 0) - (l.payment || 0)); return { ...l, balance } }).reverse()
+          return (<>
+            <dl className="figures" style={{ marginBottom: 18 }}><div><dt>Fuel taken</dt><dd>{ghs(sum(lines, 'sale'))}</dd></div><div><dt>Paid</dt><dd>{ghs(sum(lines, 'payment'))}</dd></div><div><dt>Owed now</dt><dd>{ghs(creditor.current_balance_ghs)}</dd></div></dl>
+            {rows.length === 0 ? <Empty title="Nothing recorded yet" /> : (
+              <div className="table-wrap"><table>
+                <thead><tr><th>Date</th><th>Details</th><th className="n">Sale</th><th className="n">Payment</th><th className="n">Balance</th><th className="no-print"><span className="sr-only">Actions</span></th></tr></thead>
+                <tbody>{rows.map(l => (
+                  <tr key={l.id}><td className="d">{dayYear(l.date)}</td><td>{l.text}</td><td className="n">{l.sale ? money(l.sale) : ''}</td><td className="n">{l.payment ? money(l.payment) : ''}</td><td className="n"><strong>{money(l.balance)}</strong></td>
+                    {/* Only the newest entry can be changed: an older one would leave every later balance wrong. */}
+                    <td className="no-print">{l.raw && l.id === latest?.id && <div className="row-actions"><button className="icon-btn" aria-label="Edit payment" onClick={() => onEdit(l.raw)}><PencilSimple size={18} /></button><button className="icon-btn is-danger" aria-label="Reverse payment" onClick={() => onReverse(l.raw)}><ArrowCounterClockwise size={18} /></button></div>}</td></tr>
+                ))}</tbody>
+              </table></div>
+            )}
+          </>)
+        }}
+      </Load>
+    </Modal>
+  )
+}
 
 export default function Creditors() {
   const { showToast } = useToast()
-  const [creditors, setCreditors] = useState([])
-  const [creditSales, setCreditSales] = useState([])
-  const [prices, setPrices] = useState({})
-  const [loading, setLoading] = useState(true)
+  const confirm = useConfirm()
+  const [open, setOpen] = useState(null) // { kind: 'add' | 'limit' | 'payment' | 'statement', creditor, payment }
+  const [version, setVersion] = useState(0)
+  const [sale, setSale] = useState(blankSale)
+  const [editing, setEditing] = useState(null)
   const [saving, setSaving] = useState(false)
-  const [showAddCreditor, setShowAddCreditor] = useState(false)
-  const [showPayment, setShowPayment] = useState(false)
-  const [showStatement, setShowStatement] = useState(false)
-  const [statementPayments, setStatementPayments] = useState([])
-  const [statementLoading, setStatementLoading] = useState(false)
-  const [selectedCreditor, setSelectedCreditor] = useState(null)
-  const [editingSaleId, setEditingSaleId] = useState(null)
-  const [editingPaymentId, setEditingPaymentId] = useState(null)
-  const [editingLimitId, setEditingLimitId] = useState(null)
-  const [limitDraft, setLimitDraft] = useState('')
-
-  const [saleForm, setSaleForm] = useState({
-    sale_date: new Date().toISOString().split('T')[0],
-    creditor_id: '',
-    sxp_litres: '0',
-    dxp_litres: '',
-    sxp_amount_ghs: '0',
-    dxp_amount_ghs: ''
+  const [shown, setShown] = useState('')
+  const data = useData(async () => {
+    const [c, s, p] = await Promise.all([api.get('/creditors'), api.get('/creditors/credit-sales'), api.get('/prices')])
+    return { creditors: c.data, sales: s.data, prices: p.data }
   })
+  const refresh = () => { data.reload(); setVersion(v => v + 1) }
 
-  const [creditorForm, setCreditorForm] = useState({
-    name: '', contact_name: '', contact_phone: '', credit_limit_ghs: ''
-  })
-
-  const [paymentForm, setPaymentForm] = useState({
-    payment_date: new Date().toISOString().split('T')[0],
-    amount_ghs: '', payment_method: '', reference: ''
-  })
-
-  useEffect(() => {
-    loadData()
-  }, [])
-
-  const loadData = async () => {
+  const saveSale = async (e, creditorId) => {
+    e.preventDefault(); setSaving(true)
+    const body = { sale_date: sale.sale_date, creditor_id: creditorId, sxp_litres: num(sale.sxp_litres), dxp_litres: num(sale.dxp_litres) }
     try {
-      const [cRes, csRes, pRes] = await Promise.all([
-        api.get('/creditors'),
-        api.get('/creditors/credit-sales'),
-        api.get('/prices/current')
-      ])
-      setCreditors(cRes.data)
-      setCreditSales(csRes.data)
-      setPrices(pRes.data)
-      // Keep whichever creditor the user already had selected. This used to
-      // reset to the first creditor on every reload — including right after
-      // saving a sale — so with two creditors the next sale quietly defaulted
-      // to whoever sorts first, and was easy to record against the wrong one.
-      // The selected object is re-resolved from the fresh list so its balance
-      // updates too.
-      const active = cRes.data.filter(c => c.is_active !== false)
-      setSelectedCreditor(prev => cRes.data.find(c => c.id === prev?.id) || active[0] || null)
-      setSaleForm(p => ({
-        ...p,
-        creditor_id: active.some(c => c.id === p.creditor_id) ? p.creditor_id : (active[0]?.id || '')
-      }))
-    } catch (err) {
-      console.error(err)
-    } finally {
-      setLoading(false)
-    }
+      if (editing) await api.put(`/creditors/credit-sales/${editing}`, body)
+      else await api.post('/creditors/credit-sales', body)
+      showToast('success', `Credit sale ${editing ? 'updated' : 'saved'}`, dayShort(body.sale_date))
+      setEditing(null); setSale({ ...blankSale(creditorId), sale_date: sale.sale_date }); refresh()
+    } catch (err) { showToast('error', 'The credit sale was not saved', errorText(err)) }
+    finally { setSaving(false) }
   }
-
-  const handleSaveSale = async () => {
-    setSaving(true)
-    try {
-      if (editingSaleId) {
-        await api.put(`/creditors/credit-sales/${editingSaleId}`, saleForm)
-        showToast('success', 'Credit sale updated', saleForm.sale_date)
-        setEditingSaleId(null)
-      } else {
-        await api.post('/creditors/credit-sales', saleForm)
-        showToast('success', 'Credit sale saved', saleForm.sale_date)
-      }
-      await loadData()
-      setSaleForm(p => ({ ...p, sxp_litres: '0', dxp_litres: '', sxp_amount_ghs: '0', dxp_amount_ghs: '' }))
-    } catch (err) {
-      showToast('error', 'Save failed', err.response?.data?.error)
-    } finally {
-      setSaving(false)
-    }
+  const editSale = (s) => {
+    setEditing(s.id); setSale({ sale_date: s.sale_date, creditor_id: s.creditor_id, sxp_litres: num(s.sxp_litres) ? String(num(s.sxp_litres)) : '', dxp_litres: num(s.dxp_litres) ? String(num(s.dxp_litres)) : '' })
+    document.getElementById('main')?.scrollTo({ top: 0, behavior: 'smooth' })
   }
-
-  const handleEditSale = (row) => {
-    setEditingSaleId(row.id)
-    setSaleForm({
-      sale_date: row.sale_date,
-      creditor_id: row.creditor_id,
-      sxp_litres: String(row.sxp_litres || 0),
-      dxp_litres: String(row.dxp_litres || 0),
-      sxp_amount_ghs: String(row.sxp_amount_ghs || 0),
-      dxp_amount_ghs: String(row.dxp_amount_ghs || 0)
-    })
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+  const act = async (ask, run, done, failed) => {
+    if (ask && !await confirm(ask)) return
+    try { await run(); showToast('success', done); refresh() } catch (err) { showToast('error', failed, errorText(err)) }
   }
-
-  const handleCancelEditSale = () => {
-    setEditingSaleId(null)
-    setSaleForm(p => ({ ...p, sxp_litres: '0', dxp_litres: '', sxp_amount_ghs: '0', dxp_amount_ghs: '' }))
-  }
-
-  // Only the creditor's single most recent transaction (sale or payment,
-  // across both tables) can be reversed — enforced server-side in
-  // reverse_credit_sale(). An older transaction is rejected with a clear
-  // message rather than silently corrupting balance effects from anything
-  // that happened after it. Surfaced here as a toast, not pre-computed
-  // client-side, since that would need the full payment history loaded
-  // for every creditor up front just to grey out a button.
-  const handleDeleteSale = async (id, date) => {
-    if (!confirm(`Reverse this credit sale (${date})? This will also reverse its effect on the creditor's balance. This cannot be undone.`)) return
-    try {
-      await api.delete(`/creditors/credit-sales/${id}`)
-      showToast('success', 'Credit sale reversed', date)
-      if (editingSaleId === id) handleCancelEditSale()
-      await loadData()
-    } catch (err) {
-      showToast('error', 'Reversal failed', err.response?.data?.error)
-    }
-  }
-
-  const handleSaveCreditor = async () => {
-    setSaving(true)
-    try {
-      await api.post('/creditors', creditorForm)
-      showToast('success', 'Creditor added', creditorForm.name)
-      setShowAddCreditor(false)
-      setCreditorForm({ name: '', contact_name: '', contact_phone: '', credit_limit_ghs: '' })
-      await loadData()
-    } catch (err) {
-      showToast('error', 'Save failed', err.response?.data?.error)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleDeactivateCreditor = async (c) => {
-    if (!confirm(`Deactivate ${c.name}? They will no longer appear when recording credit sales. Their history stays, and you can reactivate them later.`)) return
-    try {
-      await api.put(`/creditors/${c.id}/deactivate`)
-      showToast('success', 'Creditor deactivated', c.name)
-      // loadData() keeps the current selection if it still exists, and an
-      // inactive creditor still "exists" — so clear it first, otherwise the
-      // credit-history panel keeps showing the creditor who just left.
-      setSelectedCreditor(prev => (prev?.id === c.id ? null : prev))
-      await loadData()
-    } catch (err) {
-      showToast('error', 'Could not deactivate', err.response?.data?.error)
-    }
-  }
-
-  const handleSaveLimit = async (c) => {
-    try {
-      await api.put(`/creditors/${c.id}/credit-limit`, { credit_limit_ghs: limitDraft })
-      showToast('success', 'Credit limit updated', `${c.name}: GHS ${parseFloat(limitDraft).toLocaleString()}`)
-      setEditingLimitId(null)
-      await loadData()
-    } catch (err) {
-      showToast('error', 'Could not update limit', err.response?.data?.error)
-    }
-  }
-
-  const handleReactivateCreditor = async (c) => {
-    try {
-      await api.put(`/creditors/${c.id}/reactivate`)
-      showToast('success', 'Creditor reactivated', c.name)
-      await loadData()
-    } catch (err) {
-      showToast('error', 'Could not reactivate', err.response?.data?.error)
-    }
-  }
-
-  const handleSavePayment = async () => {
-    setSaving(true)
-    try {
-      if (editingPaymentId) {
-        await api.put(`/creditors/payments/${editingPaymentId}`, paymentForm)
-        showToast('success', 'Payment updated', `GHS ${paymentForm.amount_ghs}`)
-        setEditingPaymentId(null)
-      } else {
-        await api.post('/creditors/payments', { ...paymentForm, creditor_id: selectedCreditor.id })
-        showToast('success', 'Payment recorded', `GHS ${paymentForm.amount_ghs}`)
-      }
-      setShowPayment(false)
-      setPaymentForm({ payment_date: new Date().toISOString().split('T')[0], amount_ghs: '', payment_method: '', reference: '' })
-      await loadData()
-      await refreshStatementIfOpen()
-    } catch (err) {
-      showToast('error', 'Save failed', err.response?.data?.error)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  // Statement is a separately-loaded snapshot (statementPayments), not
-  // derived live from the same state the main tables use — refresh it
-  // explicitly after any payment mutation so it doesn't show stale data
-  // if it's currently open for the creditor being edited.
-  const refreshStatementIfOpen = async () => {
-    if (!showStatement || !selectedCreditor) return
-    try {
-      const res = await api.get(`/creditors/payments?creditor_id=${selectedCreditor.id}`)
-      setStatementPayments(res.data)
-    } catch (err) {
-      console.error(err)
-    }
-  }
-
-  const handleEditPayment = (payment) => {
-    setEditingPaymentId(payment.id)
-    setPaymentForm({
-      payment_date: payment.payment_date,
-      amount_ghs: String(payment.amount_ghs || 0),
-      payment_method: payment.payment_method || '',
-      reference: payment.reference || ''
-    })
-    setShowStatement(false)
-    setShowPayment(true)
-  }
-
-  const handleCancelEditPayment = () => {
-    setEditingPaymentId(null)
-    setPaymentForm({ payment_date: new Date().toISOString().split('T')[0], amount_ghs: '', payment_method: '', reference: '' })
-    setShowPayment(false)
-  }
-
-  const handleDeletePayment = async (id, amount) => {
-    if (!confirm(`Reverse this payment (GHS ${amount})? This will restore the creditor's exact prior balance. This cannot be undone.`)) return
-    try {
-      await api.delete(`/creditors/payments/${id}`)
-      showToast('success', 'Payment reversed', `GHS ${amount}`)
-      if (editingPaymentId === id) handleCancelEditPayment()
-      await loadData()
-      await refreshStatementIfOpen()
-    } catch (err) {
-      showToast('error', 'Reversal failed', err.response?.data?.error)
-    }
-  }
-
-  const updateDXP = (litres) => {
-    const price = parseFloat(prices.DXP?.price_per_litre || 0)
-    const amount = (parseFloat(litres) || 0) * price
-    setSaleForm(p => ({ ...p, dxp_litres: litres, dxp_amount_ghs: amount.toFixed(2) }))
-  }
-
-  const openStatement = async (creditor) => {
-    setSelectedCreditor(creditor)
-    setShowStatement(true)
-    setStatementLoading(true)
-    try {
-      const res = await api.get(`/creditors/payments?creditor_id=${creditor.id}`)
-      setStatementPayments(res.data)
-    } catch (err) {
-      showToast('error', 'Failed to load payment history', err.response?.data?.error)
-      setStatementPayments([])
-    } finally {
-      setStatementLoading(false)
-    }
-  }
-
-  // Combine credit sales (debits, increase balance owed) and payments
-  // (credits, reduce balance owed) into one chronological list with a
-  // running balance — this is the actual "statement" a creditor would
-  // expect: everything that happened, in order, with a running total.
-  const buildStatement = (creditor) => {
-    const sales = creditSales
-      .filter(s => s.creditor_id === creditor.id)
-      .map(s => ({
-        id: s.id,
-        date: s.sale_date,
-        type: 'sale',
-        description: `Credit sale — ${parseFloat(s.sxp_litres || 0).toFixed(0)}L SXP, ${parseFloat(s.dxp_litres || 0).toFixed(0)}L DXP`,
-        amount: parseFloat(s.total_amount_ghs || 0)
-      }))
-    const payments = statementPayments.map(p => ({
-      id: p.id,
-      date: p.payment_date,
-      type: 'payment',
-      description: `Payment${p.payment_method ? ' — ' + p.payment_method : ''}${p.reference ? ' (' + p.reference + ')' : ''}`,
-      amount: -parseFloat(p.amount_ghs || 0),
-      raw: p
-    }))
-    const combined = [...sales, ...payments].sort((a, b) => a.date.localeCompare(b.date))
-    let running = 0
-    return combined.map(entry => {
-      running += entry.amount
-      return { ...entry, balance: running }
-    })
-  }
-
-  const updateSXP = (litres) => {
-    const price = parseFloat(prices.SXP?.price_per_litre || 0)
-    const amount = (parseFloat(litres) || 0) * price
-    setSaleForm(p => ({ ...p, sxp_litres: litres, sxp_amount_ghs: amount.toFixed(2) }))
-  }
-
-  const totalSale = (parseFloat(saleForm.sxp_amount_ghs) || 0) + (parseFloat(saleForm.dxp_amount_ghs) || 0)
-
-  // Filter credit sales for selected creditor
-  const filteredSales = selectedCreditor
-    ? creditSales.filter(s => s.creditor_id === selectedCreditor.id)
-    : creditSales
-
-  const monthTotal = filteredSales.reduce((s, cs) => s + parseFloat(cs.total_amount_ghs || 0), 0)
-
-  const activeCreditors = creditors.filter(c => c.is_active !== false)
-  const inactiveCreditors = creditors.filter(c => c.is_active === false)
-  // A sale being edited can belong to a creditor who has since been
-  // deactivated; keep them in the dropdown for that edit only.
-  const saleCreditorOptions = [
-    ...activeCreditors,
-    ...inactiveCreditors.filter(c => c.id === saleForm.creditor_id)
-  ]
-  const saleCreditorName = creditors.find(c => c.id === saleForm.creditor_id)?.name
-
-  if (loading) return <div className="loading-screen">Loading creditors...</div>
+  const reverseSale = (s) => act({ title: 'Reverse this credit sale?', body: `${dayLong(s.sale_date)}, ${ghs(s.total_amount_ghs)}. The amount comes off what ${s.creditors?.name || 'the creditor'} owes. This cannot be undone.`, action: 'Reverse sale' }, () => api.delete(`/creditors/credit-sales/${s.id}`), 'Credit sale reversed', 'Could not reverse the sale')
+  const reversePayment = (p) => act({ title: 'Reverse this payment?', body: `${dayLong(p.payment_date)}, ${ghs(p.amount_ghs)}. The balance goes back to what it was before. This cannot be undone.`, action: 'Reverse payment' }, () => api.delete(`/creditors/payments/${p.id}`), 'Payment reversed', 'Could not reverse the payment')
+  const deactivate = (c) => act({ title: `Close ${c.name}’s account?`, body: 'They no longer appear when you record credit sales. Their history stays and you can reopen the account later.', action: 'Close account' }, () => api.put(`/creditors/${c.id}/deactivate`), 'Account closed', 'Could not close the account')
+  const reactivate = (c) => act(null, () => api.put(`/creditors/${c.id}/reactivate`), 'Account reopened', 'Could not reopen the account')
 
   return (
-    <div>
-      <div className="page-header">
-        <div><h2>Creditors</h2><p>Credit sales management and payment tracking</p></div>
-        <div className="page-header-actions">
-          <button className="btn btn-primary" onClick={() => setShowAddCreditor(true)}>
-            <i className="ph ph-plus"></i> Add creditor
-          </button>
-        </div>
-      </div>
-
-      {/* Add creditor modal */}
-      {showAddCreditor && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(13,28,68,0.5)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div className="card" style={{ width: 480, boxShadow: 'var(--shadow-md)' }}>
-            <div className="card-header">
-              <div className="card-title">Add new creditor</div>
-              <button className="btn btn-ghost btn-sm" onClick={() => setShowAddCreditor(false)}><i className="ph ph-x"></i></button>
+    <Page title="Creditors" lead="Who buys fuel on credit, what they owe and what they have paid."
+      actions={<button className="btn btn-primary" onClick={() => setOpen({ kind: 'add' })}><Plus size={18} /> Add a creditor</button>}>
+      <Load from={data}>
+        {({ creditors, sales, prices }) => {
+          const active = creditors.filter(c => c.is_active !== false), closed = creditors.filter(c => c.is_active === false)
+          const chosen = sale.creditor_id || active[0]?.id || ''
+          const options = [...active, ...closed.filter(c => c.id === chosen)]
+          const p = { SXP: priceOn(prices, 'SXP', sale.sale_date), DXP: priceOn(prices, 'DXP', sale.sale_date) }
+          const amount = num(sale.sxp_litres) * p.SXP + num(sale.dxp_litres) * p.DXP
+          const c = creditors.find(x => x.id === chosen)
+          const after = num(c?.current_balance_ghs) + amount, limit = num(c?.credit_limit_ghs)
+          const history = sales.filter(s => !shown || s.creditor_id === shown)
+          const current = open?.creditor && creditors.find(x => x.id === open.creditor.id)
+          // Each creditor's newest record is the only one the database lets you change.
+          const newest = {}
+          sales.forEach(s => { if (!newest[s.creditor_id] || s.created_at > newest[s.creditor_id].created_at) newest[s.creditor_id] = s })
+          return (<>
+            <div className="cols">
+              <Sheet title="Accounts" note={`${ghs(sum(creditors, 'current_balance_ghs'))} owed in total`}>
+                {active.length === 0 && <Empty title="No creditors yet">Add the first company that buys on credit.</Empty>}
+                {active.map(c => {
+                  const owed = num(c.current_balance_ghs), lim = num(c.credit_limit_ghs), used = lim > 0 ? (owed / lim) * 100 : null
+                  return (
+                    <section className="creditor" key={c.id}>
+                      <header><div><h3>{c.name}</h3><span className="sub">{[c.contact_name, c.contact_phone].filter(Boolean).join(', ')}</span></div>
+                        {used !== null && used >= 80 ? <Tag tone={used >= 100 ? 'bad' : 'warn'}>{used >= 100 ? 'Over the limit' : 'Near the limit'}</Tag> : owed <= 0.005 ? <Tag tone="good">Nothing owed</Tag> : null}</header>
+                      <div className="figures" style={{ gridTemplateColumns: '1fr' }}><div style={{ border: 0, padding: 0 }}><dd>{ghs(owed)}</dd></div></div>
+                      {used !== null ? (<><div className={`meter ${used >= 100 ? 'bad' : used >= 80 ? 'warn' : ''}`} role="img" aria-label={`${percent(used, 0)} of the limit used`}><i style={{ width: `${Math.min(used, 100)}%` }} /></div>
+                        <span className="sub">{percent(used, 0)} of the {ghs(lim, 0)} limit, {owed > lim ? `${ghs(owed - lim, 0)} over` : `${ghs(lim - owed, 0)} left`}</span></>) : <span className="sub" style={{ color: 'var(--amber)' }}>No credit limit set</span>}
+                      <footer><button className="btn btn-sm btn-primary" onClick={() => setOpen({ kind: 'payment', creditor: c })}>Record payment</button><button className="btn btn-sm" onClick={() => setOpen({ kind: 'statement', creditor: c })}>Statement</button>
+                        <button className="btn btn-sm" onClick={() => setOpen({ kind: 'limit', creditor: c })}>{lim > 0 ? 'Change limit' : 'Set a limit'}</button>
+                        {owed <= 0.005 && <button className="btn btn-sm btn-text" onClick={() => deactivate(c)}>Close account</button>}</footer>
+                    </section>
+                  )
+                })}
+                {closed.length > 0 && (<><h3 style={{ marginTop: 22 }}>Closed accounts</h3><ul className="people" style={{ gridTemplateColumns: '1fr' }}>{closed.map(c => (
+                  <li key={c.id}>{c.name}{num(c.current_balance_ghs) > 0 && <Tag tone="bad">Owes {ghs(c.current_balance_ghs)}</Tag>}<div className="row-actions">{num(c.current_balance_ghs) > 0 && <button className="btn btn-sm" onClick={() => setOpen({ kind: 'payment', creditor: c })}>Record payment</button>}<button className="btn btn-sm btn-text" onClick={() => setOpen({ kind: 'statement', creditor: c })}>Statement</button><button className="btn btn-sm btn-text" onClick={() => reactivate(c)}>Reopen</button></div></li>
+                ))}</ul></>)}
+              </Sheet>
+              <Sheet title={editing ? 'Edit credit sale' : 'New credit sale'} note={editing ? 'To move a sale to another company, reverse it and enter it again.' : undefined}>
+                <form onSubmit={e => saveSale(e, chosen)}>
+                  <div className="form">
+                    <TextField label="Date entered" type="date" max={today()} required value={sale.sale_date} onChange={v => setSale(s => ({ ...s, sale_date: v }))} />
+                    <SelectField label="Creditor" value={chosen} disabled={!!editing} onChange={v => setSale(s => ({ ...s, creditor_id: v }))}>{options.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</SelectField>
+                    <NumberField label="Super" unit="L" placeholder="0.00" value={sale.sxp_litres} onChange={v => setSale(s => ({ ...s, sxp_litres: v }))} hint={p.SXP ? `${money(p.SXP)} per litre that day` : 'No Super price for that day'} />
+                    <NumberField label="Diesel" unit="L" placeholder="0.00" value={sale.dxp_litres} onChange={v => setSale(s => ({ ...s, dxp_litres: v }))} hint={p.DXP ? `${money(p.DXP)} per litre that day` : 'No Diesel price for that day'} />
+                    <Derived label="Amount" value={ghs(amount)} />
+                    {c && !editing && <Derived label="They will owe" tone={limit > 0 && after > limit ? 'is-down' : 'is-plain'} value={ghs(after)} hint={limit > 0 && after > limit ? `${ghs(after - limit, 0)} over the limit` : undefined} />}
+                  </div>
+                  <div className="row-actions" style={{ gap: 8, marginTop: 18 }}>{editing && <button type="button" className="btn" onClick={() => { setEditing(null); setSale(blankSale(chosen)) }}>Cancel</button>}
+                    <button className="btn btn-primary" disabled={saving || !chosen || !(amount > 0)}>{saving ? 'Saving' : editing ? 'Update sale' : 'Save sale'}</button></div>
+                </form>
+              </Sheet>
             </div>
-            <div className="form-row">
-              <div className="form-group">
-                <label className="form-label">Company name</label>
-                <input className="form-input" value={creditorForm.name} onChange={e => setCreditorForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. Merka Wood Company Ltd" />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Credit limit (GHS)</label>
-                <input className="form-input" type="number" value={creditorForm.credit_limit_ghs} onChange={e => setCreditorForm(p => ({ ...p, credit_limit_ghs: e.target.value }))} />
-              </div>
-            </div>
-            <div className="form-row">
-              <div className="form-group">
-                <label className="form-label">Contact name</label>
-                <input className="form-input" value={creditorForm.contact_name} onChange={e => setCreditorForm(p => ({ ...p, contact_name: e.target.value }))} />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Contact phone</label>
-                <input className="form-input" value={creditorForm.contact_phone} onChange={e => setCreditorForm(p => ({ ...p, contact_phone: e.target.value }))} />
-              </div>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
-              <button className="btn btn-ghost" onClick={() => setShowAddCreditor(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={handleSaveCreditor} disabled={saving}>
-                <i className="ph ph-floppy-disk"></i> {saving ? 'Saving...' : 'Save creditor'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Record payment modal */}
-      {showPayment && selectedCreditor && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(13,28,68,0.5)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div className="card" style={{ width: 440, boxShadow: 'var(--shadow-md)' }}>
-            <div className="card-header">
-              <div className="card-title">{editingPaymentId ? 'Editing payment' : 'Record payment'} — {selectedCreditor.name}</div>
-              <button className="btn btn-ghost btn-sm" onClick={handleCancelEditPayment}><i className="ph ph-x"></i></button>
-            </div>
-            <div className="form-row">
-              <div className="form-group">
-                <label className="form-label">Date</label>
-                <input className="form-input" type="date" value={paymentForm.payment_date} onChange={e => setPaymentForm(p => ({ ...p, payment_date: e.target.value }))} />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Amount (GHS)</label>
-                <input className="form-input" type="number" value={paymentForm.amount_ghs} onChange={e => setPaymentForm(p => ({ ...p, amount_ghs: e.target.value }))} />
-              </div>
-            </div>
-            <div className="form-row">
-              <div className="form-group">
-                <label className="form-label">Payment method</label>
-                <select className="form-select" value={paymentForm.payment_method} onChange={e => setPaymentForm(p => ({ ...p, payment_method: e.target.value }))}>
-                  <option value="">Select</option>
-                  <option>Cash</option>
-                  <option>Bank transfer</option>
-                  <option>Cheque</option>
-                  <option>MoMo</option>
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label">Reference</label>
-                <input className="form-input" value={paymentForm.reference} onChange={e => setPaymentForm(p => ({ ...p, reference: e.target.value }))} placeholder="Optional" />
-              </div>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
-              <button className="btn btn-ghost" onClick={handleCancelEditPayment}>Cancel</button>
-              <button className="btn btn-primary" onClick={handleSavePayment} disabled={saving}>
-                <i className="ph ph-check"></i> {saving ? 'Saving...' : editingPaymentId ? 'Update payment' : 'Record payment'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Statement modal */}
-      {showStatement && selectedCreditor && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(13,28,68,0.5)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div className="card" style={{ width: 640, maxHeight: '85vh', overflowY: 'auto', boxShadow: 'var(--shadow-md)' }}>
-            <div className="card-header">
-              <div>
-                <div className="card-title">{selectedCreditor.name} — statement</div>
-                <div className="card-subtitle">{selectedCreditor.contact_name} · {selectedCreditor.contact_phone}</div>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button className="btn btn-ghost btn-sm" onClick={() => window.print()}><i className="ph ph-printer"></i> Print</button>
-                <button className="btn btn-ghost btn-sm" onClick={() => setShowStatement(false)}><i className="ph ph-x"></i></button>
-              </div>
-            </div>
-            {statementLoading ? (
-              <div style={{ textAlign: 'center', padding: 24, color: 'var(--text-3)' }}>Loading statement...</div>
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr><th>Date</th><th>Description</th><th>Amount (GHS)</th><th>Balance (GHS)</th><th></th></tr>
-                  </thead>
-                  <tbody>
-                    {buildStatement(selectedCreditor).map((entry, i) => (
-                      <tr key={i}>
-                        <td>{entry.date}</td>
-                        <td>{entry.description}</td>
-                        <td className="td-calc" style={{ color: entry.amount < 0 ? 'var(--green)' : 'var(--text-1)' }}>
-                          {entry.amount < 0 ? '−' : ''}{Math.abs(entry.amount).toFixed(2)}
-                        </td>
-                        <td className="td-calc" style={{ fontWeight: 600 }}>{entry.balance.toFixed(2)}</td>
-                        <td style={{ display: 'flex', gap: 4 }}>
-                          {entry.type === 'payment' && (
-                            <>
-                              <button className="btn btn-ghost btn-sm" onClick={() => handleEditPayment(entry.raw)}><i className="ph ph-pencil-simple"></i></button>
-                              <button className="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={() => handleDeletePayment(entry.id, entry.raw.amount_ghs)}><i className="ph ph-trash"></i></button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                    {buildStatement(selectedCreditor).length === 0 && (
-                      <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-3)', padding: 24 }}>No transactions yet</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      <div className="grid-2 mb-16">
-        {/* Creditor cards */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {activeCreditors.map(c => (
-            <div key={c.id} className="card" style={{ cursor: 'pointer', borderColor: selectedCreditor?.id === c.id ? 'var(--navy-border)' : 'var(--border)' }}
-              onClick={() => { setSelectedCreditor(c); setSaleForm(p => ({ ...p, creditor_id: c.id })) }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
-                <div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--navy)' }}>{c.name}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>{c.contact_name} · {c.contact_phone}</div>
-                </div>
-                <span className={`badge ${parseFloat(c.current_balance_ghs) > 0 ? 'badge-red' : 'badge-green'}`}>
-                  {parseFloat(c.current_balance_ghs) > 0 ? 'Overdue' : 'Clear'}
-                </span>
-              </div>
-              <div className="grid-3" style={{ marginBottom: 12 }}>
-                <div style={{ textAlign: 'center', padding: 10, background: 'var(--red-subtle)', border: '1px solid var(--red-border)', borderRadius: 'var(--r-md)' }}>
-                  <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--red)', textTransform: 'uppercase', marginBottom: 4 }}>Balance owed</div>
-                  <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--red)', fontFamily: 'var(--font-mono)' }}>{parseFloat(c.current_balance_ghs).toLocaleString()}</div>
-                </div>
-                <div style={{ textAlign: 'center', padding: 10, background: 'var(--navy-light)', border: '1px solid var(--navy-border)', borderRadius: 'var(--r-md)' }}>
-                  <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--navy)', textTransform: 'uppercase', marginBottom: 4 }}>Credit limit</div>
-                  {editingLimitId === c.id ? (
-                    <div onClick={e => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <input className="form-input" type="number" min="0" step="0.01" value={limitDraft} autoFocus
-                        onChange={e => setLimitDraft(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Enter') handleSaveLimit(c); if (e.key === 'Escape') setEditingLimitId(null) }} />
-                      <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
-                        <button className="btn btn-primary btn-sm" onClick={() => handleSaveLimit(c)}>Save</button>
-                        <button className="btn btn-ghost btn-sm" onClick={() => setEditingLimitId(null)}>Cancel</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--navy)', fontFamily: 'var(--font-mono)' }}>{parseFloat(c.credit_limit_ghs).toLocaleString()}</div>
-                      {parseFloat(c.credit_limit_ghs) <= 0 && <div style={{ fontSize: 10, color: 'var(--red)', fontWeight: 600 }}>No limit set</div>}
-                      <button className="btn btn-ghost btn-sm" style={{ marginTop: 4 }}
-                        onClick={e => { e.stopPropagation(); setEditingLimitId(c.id); setLimitDraft(String(parseFloat(c.credit_limit_ghs) || 0)) }}>
-                        <i className="ph ph-pencil-simple"></i> Edit
-                      </button>
-                    </>
-                  )}
-                </div>
-                <div style={{ textAlign: 'center', padding: 10, background: 'var(--amber-subtle)', border: '1px solid var(--amber-border)', borderRadius: 'var(--r-md)' }}>
-                  <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--amber)', textTransform: 'uppercase', marginBottom: 4 }}>Available</div>
-                  <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--amber)', fontFamily: 'var(--font-mono)' }}>{(parseFloat(c.credit_limit_ghs) - parseFloat(c.current_balance_ghs)).toLocaleString()}</div>
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button className="btn btn-primary btn-sm" onClick={e => { e.stopPropagation(); setSelectedCreditor(c); setShowPayment(true) }}>
-                  <i className="ph ph-check"></i> Record payment
-                </button>
-                <button className="btn btn-ghost btn-sm" onClick={e => { e.stopPropagation(); openStatement(c) }}><i className="ph ph-file-text"></i> Statement</button>
-                <button className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto', color: parseFloat(c.current_balance_ghs) > 0 ? 'var(--text-3)' : 'var(--red)' }}
-                  disabled={parseFloat(c.current_balance_ghs) > 0}
-                  title={parseFloat(c.current_balance_ghs) > 0 ? 'Clear the balance first — record the payment, then deactivate' : 'Deactivate — for a creditor who has left'}
-                  onClick={e => { e.stopPropagation(); handleDeactivateCreditor(c) }}>
-                  <i className="ph ph-user-minus"></i> Deactivate
-                </button>
-              </div>
-            </div>
-          ))}
-          {activeCreditors.length === 0 && (
-            <div className="card" style={{ textAlign: 'center', padding: 32 }}>
-              <i className="ph ph-users-three" style={{ fontSize: 32, color: 'var(--text-3)', display: 'block', marginBottom: 12 }}></i>
-              <div style={{ fontSize: 13, color: 'var(--text-3)' }}>No active creditors. Add one above.</div>
-            </div>
-          )}
-          {inactiveCreditors.length > 0 && (
-            <div className="card">
-              <div className="card-header"><div className="card-title">Inactive creditors</div><span className="badge badge-neutral">{inactiveCreditors.length}</span></div>
-              {inactiveCreditors.map(c => (
-                <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
-                  <span style={{ flex: 1, fontSize: 13, color: 'var(--text-2)' }}>{c.name}</span>
-                  {parseFloat(c.current_balance_ghs) > 0 && (
-                    <>
-                      <span className="badge badge-red">Owes GHS {parseFloat(c.current_balance_ghs).toLocaleString()}</span>
-                      <button className="btn btn-primary btn-sm" onClick={() => { setSelectedCreditor(c); setShowPayment(true) }}><i className="ph ph-check"></i> Record payment</button>
-                    </>
-                  )}
-                  <button className="btn btn-ghost btn-sm" onClick={() => openStatement(c)}><i className="ph ph-file-text"></i> Statement</button>
-                  <button className="btn btn-ghost btn-sm" onClick={() => handleReactivateCreditor(c)}><i className="ph ph-user-plus"></i> Reactivate</button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* New credit sale form */}
-        <div className="card">
-          <div className="card-header">
-            <div className="card-title">{editingSaleId ? `Editing credit sale — ${saleForm.sale_date}` : 'New credit sale'}</div>
-            {editingSaleId && <span className="badge badge-amber">Editing</span>}
-          </div>
-          <div className="form-row">
-            <div className="form-group">
-              <label className="form-label">Date</label>
-              <input className="form-input" type="date" value={saleForm.sale_date} onChange={e => setSaleForm(p => ({ ...p, sale_date: e.target.value }))} />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Creditor</label>
-              <select className="form-select" value={saleForm.creditor_id} disabled={!!editingSaleId} onChange={e => setSaleForm(p => ({ ...p, creditor_id: e.target.value }))}>
-                {saleCreditorOptions.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-              {editingSaleId && <span className="form-hint">A sale can't be moved to another creditor by editing. To fix the creditor: reverse it, then enter it again.</span>}
-            </div>
-          </div>
-          <div className="form-row">
-            <div className="form-group">
-              <label className="form-label">SXP litres</label>
-              <input className="form-input" type="number" placeholder="0.00" value={saleForm.sxp_litres} onChange={e => updateSXP(e.target.value)} />
-            </div>
-            <div className="form-group">
-              <label className="form-label">DXP litres</label>
-              <input className="form-input" type="number" placeholder="0.00" value={saleForm.dxp_litres} onChange={e => updateDXP(e.target.value)} />
-            </div>
-          </div>
-          <div className="form-row">
-            <div className="form-group">
-              <label className="form-label">SXP amount (GHS)</label>
-              <input className="form-input is-calc" value={saleForm.sxp_amount_ghs} readOnly />
-            </div>
-            <div className="form-group">
-              <label className="form-label">DXP amount (GHS)</label>
-              <input className="form-input is-calc" value={saleForm.dxp_amount_ghs} readOnly />
-            </div>
-          </div>
-          <div style={{ background: 'var(--navy-light)', border: '1px solid var(--navy-border)', borderRadius: 'var(--r-sm)', padding: '10px 12px', marginBottom: 12, display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 600, color: 'var(--navy)' }}>
-            <span>Total amount{saleCreditorName ? ` — ${saleCreditorName}` : ''}</span>
-            <span className="td-calc">GHS {totalSale.toFixed(2)}</span>
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            {editingSaleId && <button className="btn btn-ghost" onClick={handleCancelEditSale}>Cancel</button>}
-            <button className="btn btn-primary" style={{ flex: editingSaleId ? 'none' : 1, justifyContent: 'center' }} onClick={handleSaveSale} disabled={saving}>
-              <i className="ph ph-floppy-disk"></i> {saving ? 'Saving...' : editingSaleId ? 'Update credit sale' : 'Save credit sale'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Credit history table */}
-      <div className="card">
-        <div className="card-header">
-          <div className="card-title">{selectedCreditor?.name || 'All creditors'} — credit history</div>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Date</th><th>SXP (L)</th><th>DXP (L)</th><th>SXP amt</th><th>DXP amt</th><th>Total</th><th></th></tr>
-            </thead>
-            <tbody>
-              {filteredSales.slice(0, 20).map(s => (
-                <tr key={s.id}>
-                  <td>{s.sale_date}</td>
-                  <td className="td-calc">{parseFloat(s.sxp_litres).toFixed(2)}</td>
-                  <td className="td-calc">{parseFloat(s.dxp_litres).toFixed(2)}</td>
-                  <td className="td-calc">{parseFloat(s.sxp_amount_ghs) > 0 ? parseFloat(s.sxp_amount_ghs).toFixed(2) : '—'}</td>
-                  <td className="td-calc">{parseFloat(s.dxp_amount_ghs).toFixed(2)}</td>
-                  <td className="td-calc" style={{ fontWeight: 700 }}>GHS {parseFloat(s.total_amount_ghs).toFixed(2)}</td>
-                  <td style={{ display: 'flex', gap: 4 }}>
-                    <button className="btn btn-ghost btn-sm" onClick={() => handleEditSale(s)}><i className="ph ph-pencil-simple"></i></button>
-                    <button className="btn btn-ghost btn-sm" style={{ color: 'var(--red)' }} onClick={() => handleDeleteSale(s.id, s.sale_date)}><i className="ph ph-trash"></i></button>
-                  </td>
-                </tr>
-              ))}
-              {filteredSales.length === 0 && (
-                <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-3)', padding: 24 }}>No credit sales yet</td></tr>
+            <Sheet title="Credit sales" aside={<><select aria-label="Creditor" style={{ width: 210 }} value={shown} onChange={e => setShown(e.target.value)}><option value="">All creditors</option>{creditors.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+              <CsvButton disabled={!history.length} onClick={() => downloadCsv('credit-sales.csv', [['Date entered', 'sale_date'], ['Creditor', s => s.creditors?.name], ['Super litres', 'sxp_litres'], ['Diesel litres', 'dxp_litres'], ['Super GHS', 'sxp_amount_ghs'], ['Diesel GHS', 'dxp_amount_ghs'], ['Total GHS', 'total_amount_ghs']], history)} /></>}>
+              {history.length === 0 ? <Empty title="No credit sales yet" /> : (
+                <div className="table-wrap"><table>
+                  <thead><tr><th>Date entered</th><th>Creditor</th><th className="n">Super (L)</th><th className="n">Diesel (L)</th><th className="n">Amount (GHS)</th><th><span className="sr-only">Actions</span></th></tr></thead>
+                  <tbody>{history.slice(0, 40).map(s => (
+                    <tr key={s.id} className={editing === s.id ? 'is-editing' : ''}><td className="d">{dayShort(s.sale_date)}</td><td>{s.creditors?.name}</td><td className="n">{num(s.sxp_litres) ? money(s.sxp_litres) : ''}</td><td className="n">{num(s.dxp_litres) ? money(s.dxp_litres) : ''}</td><td className="n"><strong>{money(s.total_amount_ghs)}</strong></td>
+                      <td>{newest[s.creditor_id]?.id === s.id && <div className="row-actions"><button className="icon-btn" aria-label="Edit sale" onClick={() => editSale(s)}><PencilSimple size={18} /></button><button className="icon-btn is-danger" aria-label="Reverse sale" onClick={() => reverseSale(s)}><ArrowCounterClockwise size={18} /></button></div>}</td></tr>
+                  ))}</tbody>
+                </table></div>
               )}
-              {filteredSales.length > 0 && (
-                <tr className="tr-total">
-                  <td><strong>Total</strong></td>
-                  <td className="td-calc"><strong>{filteredSales.reduce((s, cs) => s + parseFloat(cs.sxp_litres || 0), 0).toFixed(2)}</strong></td>
-                  <td className="td-calc"><strong>{filteredSales.reduce((s, cs) => s + parseFloat(cs.dxp_litres || 0), 0).toFixed(2)}</strong></td>
-                  <td className="td-calc"><strong>{filteredSales.reduce((s, cs) => s + parseFloat(cs.sxp_amount_ghs || 0), 0).toFixed(2)}</strong></td>
-                  <td className="td-calc"><strong>{filteredSales.reduce((s, cs) => s + parseFloat(cs.dxp_amount_ghs || 0), 0).toFixed(2)}</strong></td>
-                  <td className="td-calc" style={{ fontWeight: 700 }}>GHS {monthTotal.toFixed(2)}</td>
-                  <td></td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+              {history.length > 0 && <p className="sub" style={{ marginTop: 12 }}>{history.length > 40 ? `The latest 40 of ${history.length}. Download the CSV for the rest. ` : ''}Only a creditor’s latest entry can be edited or reversed, so later balances stay right.</p>}
+            </Sheet>
+            {open?.kind === 'add' && <AddCreditor onClose={() => setOpen(null)} onSaved={refresh} />}
+            {open?.kind === 'limit' && current && <EditLimit creditor={current} onClose={() => setOpen(null)} onSaved={refresh} />}
+            {open?.kind === 'payment' && current && <Payment creditor={current} payment={open.payment} onClose={() => setOpen(null)} onSaved={refresh} />}
+            {open?.kind === 'statement' && current && <Statement creditor={current} version={version} sales={sales.filter(s => s.creditor_id === current.id)} onClose={() => setOpen(null)} onEdit={p => setOpen({ kind: 'payment', creditor: current, payment: p })} onReverse={reversePayment} />}
+          </>)
+        }}
+      </Load>
+    </Page>
   )
 }

@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOrManager, allRoles } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
 
 // GET /api/shifts
 router.get('/', authenticate, allRoles, async (req, res) => {
@@ -15,8 +16,8 @@ router.get('/', authenticate, allRoles, async (req, res) => {
     if (start_date) query = query.gte('shift_date', start_date);
     if (end_date) query = query.lte('shift_date', end_date);
 
-    const { data, error } = await query;
-    if (error) return res.status(500).json({ error: error.message });
+    const { data, error } = await fetchAll(query);
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch shifts' });
@@ -42,7 +43,7 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
       if (error.code === '23505') {
         return res.status(409).json({ error: `${pump_id} already has an attendant assigned for ${shift_date} — edit that assignment instead of creating a new one.` });
       }
-      return res.status(500).json({ error: error.message });
+      return dbError(res, error);
     }
     res.status(201).json(data);
   } catch (err) {
@@ -70,7 +71,7 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
       if (error.code === '23505') {
         return res.status(409).json({ error: `${pump_id} already has an attendant assigned for ${shift_date}.` });
       }
-      return res.status(500).json({ error: error.message });
+      return dbError(res, error);
     }
     if (!data) return res.status(404).json({ error: 'Shift not found' });
     res.json(data);
@@ -87,7 +88,7 @@ router.delete('/:id', authenticate, adminOrManager, async (req, res) => {
       .delete()
       .eq('id', req.params.id);
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json({ message: 'Shift deleted' });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete shift' });

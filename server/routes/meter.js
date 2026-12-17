@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOnly, adminOrManager, allRoles } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
 
 // ── Session-aware price resolution ──────────────────────────────
 // Ordinary day: session_number = 1, session_time = null. Behaves exactly
@@ -61,7 +62,7 @@ function resolveEffectivePrice(rows, readingDate, boundaryTime, inclusive) {
 }
 
 async function fetchPriceRows(supabaseAdmin, fuel_type, reading_date) {
-  const { data } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from('fuel_prices')
     .select('price_per_litre, effective_date, effective_time, created_at')
     .eq('fuel_type', fuel_type)
@@ -70,7 +71,20 @@ async function fetchPriceRows(supabaseAdmin, fuel_type, reading_date) {
     .order('effective_time', { ascending: false })
     .order('created_at', { ascending: false })
     .limit(10);
+  if (error) throw new Error(`Price lookup failed: ${error.message}`);
   return data || [];
+}
+
+// With no price on record the amount used to be saved as GHS 0.00 with no warning,
+// wiping the day's revenue out of every total. Litres with no price are refused instead.
+const noPriceMessage = (fuel, date) => `There is no ${fuel} price on or before ${date}. Add it in Price Settings first, then save this reading.`;
+
+// RTT is litres put back in the tank, so it cannot be negative or more than went through the nozzle.
+function rttProblem(rtt, litresSold) {
+  if (rtt === undefined || rtt === null || rtt === '') return null;
+  if (!Number.isFinite(Number(rtt)) || Number(rtt) < 0) return 'RTT litres must be zero or more.';
+  if (Number(rtt) > litresSold + 0.005) return `RTT litres (${Number(rtt)}) cannot be more than the litres metered (${litresSold.toFixed(2)}).`;
+  return null;
 }
 
 // session_number/session_time validation shared by POST and PUT.
@@ -102,8 +116,8 @@ router.get('/', authenticate, allRoles, async (req, res) => {
     if (end_date) query = query.lte('reading_date', end_date);
     if (pump_id) query = query.eq('pump_id', pump_id);
 
-    const { data, error } = await query;
-    if (error) return res.status(500).json({ error: error.message });
+    const { data, error } = await fetchAll(query);
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch meter readings' });
@@ -126,7 +140,11 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
     if (!Number.isFinite(Number(closing_meter)) || !Number.isFinite(Number(opening_meter))) {
       return res.status(400).json({ error: 'opening_meter and closing_meter must be valid numbers' });
     }
-    if (closing_meter < opening_meter) {
+    if (!isRealDate(reading_date)) {
+      return res.status(400).json({ error: 'reading_date must be a valid date (YYYY-MM-DD)' });
+    }
+    // Compared as numbers: as text, "9999" is greater than "10500".
+    if (Number(opening_meter) < 0 || Number(closing_meter) < Number(opening_meter)) {
       return res.status(400).json({ error: 'Closing meter cannot be less than opening meter' });
     }
     if (reading_date > new Date().toISOString().slice(0, 10)) {
@@ -140,6 +158,8 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
     const sessionTime = normaliseTime(session_time);
 
     const litres_sold = parseFloat(closing_meter) - parseFloat(opening_meter || 0);
+    const rttError = rttProblem(rtt_litres, litres_sold);
+    if (rttError) return res.status(400).json({ error: rttError });
 
     // Effective price for this fuel type as of reading_date (and, on a
     // split day, as of the specific session) — not "current" price.
@@ -151,6 +171,7 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
       sessionNum !== 1 || !sessionTime // session 2 (or ordinary day, sessionTime null) is inclusive; split-day session 1 is exclusive
     );
 
+    if (litres_sold > 0 && !priceRow) return res.status(400).json({ error: noPriceMessage(fuel_type, reading_date) });
     const amount_ghs = litres_sold * (parseFloat(priceRow?.price_per_litre) || 0);
 
     const { data, error } = await req.supabaseAdmin
@@ -172,7 +193,7 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
         const sessionNote = sessionNum === 2 ? ' (session 2)' : sessionNum === 1 && sessionTime ? ' (session 1)' : '';
         return res.status(409).json({ error: `A meter reading for ${pump_id} ${fuel_type} on ${reading_date}${sessionNote} already exists — edit that entry instead of creating a new one.` });
       }
-      return res.status(500).json({ error: error.message });
+      return dbError(res, error);
     }
     res.status(201).json(data);
   } catch (err) {
@@ -187,7 +208,7 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
 
     const { data: existing, error: fetchError } = await req.supabaseAdmin
       .from('pump_meter_readings')
-      .select('reading_date, fuel_type, opening_meter, closing_meter, session_number, session_time')
+      .select('reading_date, fuel_type, opening_meter, closing_meter, litres_sold, amount_ghs, rtt_litres, session_number, session_time')
       .eq('id', req.params.id)
       .single();
 
@@ -212,6 +233,8 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
     }
 
     const litres_sold = parseFloat(finalClosing) - parseFloat(existing.opening_meter || 0);
+    const rttError = rttProblem(rtt_litres !== undefined ? rtt_litres : existing.rtt_litres, litres_sold);
+    if (rttError) return res.status(400).json({ error: rttError });
 
     // session_number/session_time are immutable on an existing row (same
     // rule as opening_meter, per the comment above) — re-resolve price
@@ -225,7 +248,13 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
       existing.session_number !== 1 || !existing.session_time
     );
 
-    const amount_ghs = litres_sold * (parseFloat(priceRow?.price_per_litre) || 0);
+    // After a soft reset the old price rows are gone; the price this reading was
+    // first saved at is still there in its own figures, so use that.
+    const oldLitres = parseFloat(existing.litres_sold) || 0;
+    const savedPrice = oldLitres > 0 ? (parseFloat(existing.amount_ghs) || 0) / oldLitres : 0;
+    const price = parseFloat(priceRow?.price_per_litre) || savedPrice;
+    if (litres_sold > 0 && !price) return res.status(400).json({ error: noPriceMessage(existing.fuel_type, existing.reading_date) });
+    const amount_ghs = litres_sold * price;
 
     // Write finalClosing explicitly — the value actually validated and used
     // for litres_sold/amount_ghs above. The raw closing_meter previously
@@ -240,7 +269,7 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to update meter reading' });

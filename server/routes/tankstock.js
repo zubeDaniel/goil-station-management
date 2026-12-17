@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 // Uses req.supabaseAdmin (per-request, actor-attributed) attached by the auth middleware — see middleware/auth.js
 const { authenticate, adminOrManager, adminOnly } = require('../middleware/auth');
+const { dbError, fetchAll, today, isRealDate, text } = require('../lib/db');
 
 // ---- Server-derived fields ----
 // opening_stock, litres_sold, and expected_variance are all meant to be
@@ -77,8 +78,8 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
     if (end_date) query = query.lte('stock_date', end_date);
     if (tank_id) query = query.eq('tank_id', tank_id);
 
-    const { data, error } = await query;
-    if (error) return res.status(500).json({ error: error.message });
+    const { data, error } = await fetchAll(query);
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch tank stock' });
@@ -104,7 +105,8 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
     }
     // A dip reading dated in the future doesn't correspond to a physical
     // measurement that's happened yet.
-    if (stock_date > new Date().toISOString().slice(0, 10)) {
+    if (!isRealDate(stock_date)) return res.status(400).json({ error: 'stock_date must be a valid date (YYYY-MM-DD)' });
+    if (stock_date > today()) {
       return res.status(400).json({ error: 'stock_date cannot be in the future' });
     }
 
@@ -143,11 +145,12 @@ router.post('/', authenticate, adminOrManager, async (req, res) => {
       if (error.code === '23505') {
         return res.status(409).json({ error: `A tank stock entry for ${tank_id} on ${stock_date} already exists — edit that entry instead of creating a new one.` });
       }
-      return res.status(500).json({ error: error.message });
+      return dbError(res, error);
     }
     res.status(201).json(data);
   } catch (err) {
-    res.status(500).json({ error: err.message || 'Failed to save tank stock' });
+    console.error('Tank stock save error:', err.message);
+    res.status(500).json({ error: 'Failed to save tank stock' });
   }
 });
 
@@ -204,10 +207,11 @@ router.put('/:id', authenticate, adminOrManager, async (req, res) => {
       .select()
       .single();
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json(data);
   } catch (err) {
-    res.status(500).json({ error: err.message || 'Failed to update tank stock' });
+    console.error('Tank stock update error:', err.message);
+    res.status(500).json({ error: 'Failed to update tank stock' });
   }
 });
 
@@ -227,7 +231,7 @@ router.delete('/:id', authenticate, adminOnly, async (req, res) => {
       .delete()
       .eq('id', req.params.id);
 
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return dbError(res, error);
     res.json({ message: 'Tank stock entry deleted' });
   } catch (err) {
     res.status(500).json({ error: 'Failed to delete tank stock entry' });
