@@ -1,35 +1,35 @@
 /* ════════════════════════════════════════════════════════════
-   The monthly report. It opens like the price board by
-   the road, slate with pale figures, and each part wears one muted colour
+   The monthly report. Same station, louder: it opens like the price board by
+   the road, charcoal with lit orange figures, and each part wears one colour
    from the palette on its sign. Everything here is scoped to .report, so the
    rest of the site keeps its quieter look.
    ════════════════════════════════════════════════════════════ */
 .report {
-  --sxp-lit: #D79B77; --dxp-lit: #8DADCB;       /* the two fuels, for charcoal */
-  --chart-rest: #D9C0B0;
+  --sxp-lit: #FF8A3D; --dxp-lit: #5E9FE8;       /* the two fuels, for charcoal */
+  --chart-rest: #F3BC97;
 }
 
 /* The parts are coloured tabs, so the colour of a sign is known before it opens. */
 .report-tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-.report-tabs a { display: flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 10px 10px 0 0; background: #D3D8D9; color: var(--ink-2); font-weight: 620; text-decoration: none; white-space: nowrap; box-shadow: inset 0 4px 0 var(--tab); }
+.report-tabs a { display: flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 10px 10px 0 0; background: #D9DEE3; color: var(--ink-2); font-weight: 620; text-decoration: none; white-space: nowrap; box-shadow: inset 0 4px 0 var(--tab); }
 .report-tabs a:hover { color: var(--ink); background: #CED4DA; }
 .report-tabs a[aria-current] { background: var(--tab); color: #fff; }
 .report-tabs a:focus-visible { outline-offset: -4px; }
 
 /* ── The sign at the top of each part ────────────────────── */
-.sign { background: var(--charcoal); border-top: 6px solid var(--part); color: #fff; border-radius: 0 var(--r-lg) var(--r-lg) var(--r-lg); padding: 26px 28px 28px; margin-bottom: var(--gap); }
+.sign { background: var(--part); color: #fff; border-radius: 0 var(--r-lg) var(--r-lg) var(--r-lg); padding: 26px 28px 28px; margin-bottom: var(--gap); }
 .sign h2 { font-size: clamp(1.5rem, 1rem + 1.9vw, 2.45rem); font-weight: 800; letter-spacing: -.02em; line-height: 1.08; max-width: 32ch; }
 .is-summary .sign h2 { max-width: 20ch; font-size: clamp(1.8rem, 1rem + 3vw, 3.3rem); }
 .sign .sub { color: #fff; font-size: 1.05rem; margin-top: 10px; max-width: 70ch; }
 .is-summary .sign .sub { color: #D5D9DD; }
-.sign .left { color: #F1EEE9; font-weight: 700; }
+.sign .left { color: var(--sxp-lit); font-weight: 700; }
 .dials { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 22px; }
-.dials > div { background: #20262B; border-radius: 8px; padding: 12px 16px 14px; box-shadow: inset 0 2px 8px rgb(0 0 0 / .7); min-width: 0; }
+.dials > div { background: #0E0F10; border-radius: 8px; padding: 12px 16px 14px; box-shadow: inset 0 2px 8px rgb(0 0 0 / .7); min-width: 0; }
 .dials dt { color: #C3C9CF; font-weight: 550; }
-.dials dd { color: #F1EEE9; font-size: clamp(1.3rem, .9rem + 1.05vw, 2rem); font-weight: 720; font-variation-settings: var(--narrow); font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 2px; overflow-wrap: anywhere; }
-.dials dd.is-down { color: #DE9C93; }
+.dials dd { color: var(--sxp-lit); font-size: clamp(1.3rem, .9rem + 1.05vw, 2rem); font-weight: 720; font-variation-settings: var(--narrow); font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 2px; overflow-wrap: anywhere; }
+.dials dd.is-down { color: #FF8A7C; }
 .dials small { display: block; color: #C3C9CF; margin-top: 4px; line-height: 1.35; }
-.dials .change.is-up { color: #9CC5AC; } .dials .change.is-down { color: #E0A59D; }
+.dials .change.is-up { color: #7FD3A0; } .dials .change.is-down { color: #FF9C90; }
 .sign figure { margin-top: 26px; }
 .sign .legend { color: #D5D9DD; } .sign .chart text { fill: #B9C0C7; } .sign .chart text.strong { fill: #fff; }
 .sign .chart .hit:hover { fill: rgb(255 255 255 / .1); }
@@ -49,9 +49,9 @@
 .report .said { color: var(--ink); font-size: 1.04rem; margin-top: 14px; max-width: 78ch; }
 
 .strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
-.strip > div { background: var(--sheet); color: var(--ink); border-left: 7px solid var(--c); border-radius: var(--r-lg); padding: 14px 18px 16px; }
+.strip > div { background: var(--c); color: #fff; border-radius: var(--r-lg); padding: 14px 18px 16px; }
 .strip dt { font-weight: 600; } .strip dd { font-size: 1.75rem; font-weight: 760; font-variation-settings: var(--narrow); line-height: 1.2; }
-.strip small, .strip .change { color: var(--ink-2); }
+.strip small, .strip .change { color: #fff; }
 
 /* Change beside last month: the bar leans the way the figure moved. */
 .lean { position: relative; display: block; width: 110px; height: 14px; margin-left: auto; background: linear-gradient(var(--line-strong), var(--line-strong)) center / 1px 100% no-repeat; }
@@ -65,12 +65,12 @@
 .cal-day span { font-weight: 600; } .cal-day em { font-style: normal; font-weight: 700; font-size: .84rem; }
 .cal-day b { grid-column: 1 / -1; font-weight: 720; font-size: 1.1rem; font-variation-settings: var(--narrow); color: inherit; }
 .cal-day.is-out { background: none; }
-.cal-day.l1 { background: #F0E6DE; color: var(--ink); } .cal-day.l2 { background: #E6D2C4; color: var(--ink); } .cal-day.l3 { background: #DAB9A3; color: var(--ink); }
-.cal-day.l4 { background: #CB9A7B; color: var(--ink); } .cal-day.l5 { background: #864828; color: #fff; }
+.cal-day.l1 { background: #FDE9DC; color: var(--ink); } .cal-day.l2 { background: #F9C9A8; color: var(--ink); } .cal-day.l3 { background: #F2A270; color: var(--ink); }
+.cal-day.l4 { background: #E97D3A; color: var(--ink); } .cal-day.l5 { background: #A9400C; color: #fff; }
 .cal-key { display: flex; align-items: center; gap: 4px; margin-top: 12px; color: var(--ink-2); } .cal-key i { width: 26px; height: 12px; border-radius: 3px; } .cal-key span:first-child { margin-right: 6px; } .cal-key span:last-child { margin-left: 6px; }
 
 /* ── Best and slowest days: two solid boards ─────────────── */
-.report .board { color: #fff; background: var(--charcoal); } .report .board { border-top: 6px solid var(--line-strong); } .report .board.is-best { border-top-color: var(--canopy); }
+.report .board { color: #fff; background: var(--charcoal); } .report .board.is-best { background: var(--canopy); }
 .board .sheet-head p { color: #fff; } .board ol { list-style: none; display: grid; gap: 2px; }
 .board li { display: grid; grid-template-columns: 1fr auto 74px; gap: 14px; align-items: baseline; padding: 8px 0; border-top: 1px solid rgb(255 255 255 / .28); }
 .board li b { font-size: 1.12rem; font-weight: 720; } .board li span { font-variation-settings: var(--narrow); font-variant-numeric: tabular-nums; } .board li span:last-child { text-align: right; font-weight: 700; }
@@ -78,19 +78,19 @@
 
 /* ── Tanks ───────────────────────────────────────────────── */
 .tank-view { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 26px; align-items: center; margin-bottom: 22px; }
-.gauge { position: relative; height: 190px; border-radius: 22px; background: #D3D8DA; overflow: hidden; border: 5px solid var(--charcoal); }
+.gauge { position: relative; height: 190px; border-radius: 22px; background: #DDE3E8; overflow: hidden; border: 5px solid var(--charcoal); }
 .gauge i { position: absolute; inset: auto 0 0; background: var(--sxp); } .gauge.fuel-dxp i { background: var(--dxp); } .gauge.fuel::before, .gauge::before { display: none; }
 .gauge s { position: absolute; left: 0; right: 0; border-top: 3px dashed var(--charcoal); }
-.gauge div { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: #20262B; color: #fff; border-radius: 6px; padding: 5px 12px; text-align: center; white-space: nowrap; }
-.gauge div b { display: block; font-size: 1.5rem; line-height: 1.1; color: #D79B77; font-variation-settings: var(--narrow); } .gauge.fuel-dxp div b { color: #A3BCD6; }
+.gauge div { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: #0E0F10; color: #fff; border-radius: 6px; padding: 5px 12px; text-align: center; white-space: nowrap; }
+.gauge div b { display: block; font-size: 1.5rem; line-height: 1.1; color: #FF8A3D; font-variation-settings: var(--narrow); } .gauge.fuel-dxp div b { color: #7FB4F0; }
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 24px; }
 .facts dt { color: var(--ink-2); font-weight: 600; } .facts dd { font-size: 1.4rem; font-weight: 730; font-variation-settings: var(--narrow); line-height: 1.2; } .facts small { color: var(--ink-2); }
-.limit { display: block; position: relative; height: 12px; border-radius: 6px; background: #D8DCDD; min-width: 90px; margin-top: 5px; overflow: hidden; } .limit i { display: block; height: 100%; background: var(--green); } .limit .warn { background: #AD8345; } .limit .bad { background: var(--red); }
+.limit { display: block; position: relative; height: 12px; border-radius: 6px; background: #E1E5E9; min-width: 90px; margin-top: 5px; overflow: hidden; } .limit i { display: block; height: 100%; background: var(--green); } .limit .warn { background: #D98A1E; } .limit .bad { background: var(--red); }
 
 /* ── Which books were filled in ──────────────────────────── */
 .kept { overflow-x: auto; } .kept td, .report .kept th { padding: 4px 2px; border: 0; text-align: center; background: none; } .report .kept thead th { color: var(--ink-2); font-size: .8rem; }
 .report .kept tbody th, .report .kept thead th:first-child { text-align: left; padding-right: 12px; white-space: nowrap; color: var(--ink); font-size: .95rem; } .report .kept td.n, .report .kept th.n { text-align: right; padding-left: 12px; white-space: nowrap; }
-.kept i { display: block; height: 24px; min-width: 14px; border-radius: 4px; background: var(--green); } .kept i.part { background: repeating-linear-gradient(45deg, #AD8345 0 4px, #EFE8D8 4px 8px); } .kept i.none { background: #fff; box-shadow: inset 0 0 0 2px var(--red); }
+.kept i { display: block; height: 24px; min-width: 14px; border-radius: 4px; background: var(--green); } .kept i.part { background: repeating-linear-gradient(45deg, #D98A1E 0 4px, #FCF1DC 4px 8px); } .kept i.none { background: #fff; box-shadow: inset 0 0 0 2px var(--red); }
 
 @media (max-width: 1100px) { .dials, .strip { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 820px) {

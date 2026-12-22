@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { CaretLeft, CaretRight, DownloadSimple, X } from '@phosphor-icons/react'
 import { addMonths, monthName, thisMonth } from '../lib/dates'
 import { num, signed } from '../lib/format'
+import { useParting } from '../lib/motion'
 
 export const Page = ({ title, lead, actions, children }) => (
   <>
@@ -83,6 +84,7 @@ export const Toggle = ({ checked, onChange, disabled, children }) => (
 export function Modal({ title, note, onClose, children, footer, letterhead, size = 'md' }) {
   const ref = useRef(null)
   const id = useId()
+  useParting(ref)
   useEffect(() => {
     const el = ref.current
     if (!el.open) el.showModal()

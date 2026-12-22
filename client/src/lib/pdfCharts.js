@@ -4,11 +4,10 @@ import { dayOf, isWeekend, niceScale } from './scale'
 import { compact, money, percent, signed, sum } from './format'
 
 export const INK = {
-  orange: [171, 108, 69], canopy: [158, 88, 54], charcoal: [43, 49, 55], window: [32, 38, 43],
-  sxpLit: [215, 155, 119], dxpLit: [141, 173, 203], pale: [195, 201, 207], rest: [217, 192, 176],
-  text: [43, 49, 55], soft: [74, 83, 93], faint: [98, 108, 119], rule: [208, 213, 214], wash: [240, 242, 244], mute: [129, 139, 147],
-  sxp: [181, 116, 77], dxp: [74, 111, 148], green: [63, 107, 83], red: [156, 64, 59], amber: [118, 86, 35], blue: [55, 90, 127], white: [255, 255, 255],
-  lit: [241, 238, 233], tile: [240, 242, 242],
+  orange: [232, 103, 26], canopy: [200, 79, 18], charcoal: [28, 28, 30], window: [14, 15, 16],
+  sxpLit: [255, 138, 61], dxpLit: [94, 159, 232], pale: [195, 201, 207], rest: [243, 188, 151],
+  text: [28, 28, 30], soft: [74, 83, 93], faint: [98, 108, 119], rule: [214, 219, 224], wash: [240, 242, 244], mute: [140, 150, 161],
+  sxp: [217, 95, 20], dxp: [31, 95, 168], green: [26, 107, 58], red: [185, 28, 28], amber: [138, 75, 8], blue: [22, 72, 160], white: [255, 255, 255],
 }
 const AXIS = 11 // room for the numbers on the left
 
@@ -172,7 +171,7 @@ export function skyline(doc, { x, y, w, h, days, slots }) {
   })
 }
 
-const HEAT = [INK.wash, [240, 230, 222], [230, 210, 196], [218, 185, 163], [203, 154, 123], [134, 72, 40]]
+const HEAT = [INK.wash, [253, 233, 220], [249, 201, 168], [242, 162, 112], [233, 125, 58], [169, 64, 12]]
 // The month as a calendar, darker for busier. Returns the height used.
 export function monthCalendar(doc, { x, y, w, weeks, headings, cell = 12 }) {
   const step = w / 7

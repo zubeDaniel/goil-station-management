@@ -7,7 +7,11 @@ const ICONS = { success: CheckCircle, error: XCircle, warning: WarningCircle, in
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
   const nextId = useRef(0)
-  const drop = useCallback((id) => setToasts(prev => prev.filter(t => t.id !== id)), [])
+  // Marked first so it can be seen to leave, then taken away.
+  const drop = useCallback((id) => {
+    setToasts(prev => prev.map(t => (t.id === id ? { ...t, leaving: true } : t)))
+    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 190)
+  }, [])
 
   const showToast = useCallback((type, title, message) => {
     const id = ++nextId.current
@@ -24,7 +28,7 @@ export function ToastProvider({ children }) {
         {toasts.map(t => {
           const Icon = ICONS[t.type] || Info
           return (
-            <div key={t.id} className={`toast is-${t.type}`}>
+            <div key={t.id} className={`toast is-${t.type} ${t.leaving ? 'is-leaving' : ''}`}>
               <Icon size={20} weight="fill" aria-hidden="true" />
               <div><strong>{t.title}</strong>{t.message && <p>{t.message}</p>}</div>
               <button className="icon-btn" onClick={() => drop(t.id)} aria-label="Dismiss"><X size={16} /></button>

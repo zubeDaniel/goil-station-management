@@ -12,7 +12,7 @@ import { ghs, litres, money, num, percent, signed, sum } from './format'
 
 const W = 210, H = 297, X = 15, CW = W - X * 2, TOP = 20, BOTTOM = H - 17
 const TONE = { bad: INK.red, warn: INK.amber, info: INK.blue, good: INK.green }
-const TINT = { bad: [241, 228, 226], warn: [239, 232, 216], info: [227, 233, 239], good: [227, 235, 229] }
+const TINT = { bad: [252, 236, 236], warn: [252, 241, 220], info: [233, 240, 250], good: [230, 243, 235] }
 const rgb = (hex) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
 const UPDOWN = { 'is-up': INK.green, 'is-down': INK.red }
 
@@ -70,9 +70,9 @@ export function buildReportPdf(JsPDF, r) {
       const x = X + i * (w + gap)
       fill(INK.window, x, at, w, h, 1.6)
       font(7.5, 'normal', INK.pale); doc.text(label, x + 3, at + 5.4)
-      fit(value, 15, 'bold', INK.lit, w - 6); doc.text(value, x + 3, at + 12.2)
+      fit(value, 15, 'bold', INK.sxpLit, w - 6); doc.text(value, x + 3, at + 12.2)
       let left = x + 3
-      if (change) { font(7.5, 'bold', change.tone === 'is-up' ? [156, 197, 172] : change.tone === 'is-down' ? [224, 165, 157] : INK.white); doc.text(`${change.text}, `, left, at + 17.4); left += doc.getTextWidth(`${change.text}, `) }
+      if (change) { font(7.5, 'bold', change.tone === 'is-up' ? [127, 211, 160] : change.tone === 'is-down' ? [255, 156, 144] : INK.white); doc.text(`${change.text}, `, left, at + 17.4); left += doc.getTextWidth(`${change.text}, `) }
       fit(note || '', 7.5, 'normal', INK.pale, x + w - 2 - left); doc.text(note || '', left, at + 17.4)
     })
   }
@@ -83,7 +83,7 @@ export function buildReportPdf(JsPDF, r) {
     newPage(); opens[key] = doc.getNumberOfPages()
     font(20, 'display'); const said = headline(D.takeaway(r, key), CW), figures = D.dials(r, key)
     const deep = 22 + said.length * 8.4 + (figures.length ? 27 : 2)
-    fill(INK.charcoal, 0, 0, W, deep); fill(main, 0, 0, W, 3)
+    fill(main, 0, 0, W, deep)
     font(9.5, 'bold', INK.white); doc.text(R.SECTIONS.find(s => s.key === key).title, X, 12); font(8.5, 'normal', INK.white); doc.text(month, X + CW, 12, { align: 'right' })
     font(20, 'display', INK.white); said.forEach((line, i) => doc.text(line, X, 23 + i * 8.4))
     if (figures.length) dials(figures, 21.5 + said.length * 8.4)
@@ -171,13 +171,13 @@ export function buildReportPdf(JsPDF, r) {
   font(25, 'display'); const said = headline(D.takeaway(r, 'summary'), CW)
   const dialsAt = 66 + said.length * 10, sky = i.daily.length > 0
   const hero = dialsAt + 22 + (sky ? 50 : 8)
-  fill(INK.charcoal, 0, 0, W, hero); fill(INK.canopy, 0, 0, W, 3)
+  fill(INK.charcoal, 0, 0, W, hero); fill(INK.canopy, 0, 0, W, 17)
   font(10.5, 'bold', INK.white); doc.text(station, X, 11)
   font(8.5, 'normal', INK.white); doc.text([r.setup?.location, r.setup?.dealer_code && `Dealer ${r.setup.dealer_code}`, `Put together ${dayYear(r.generated_on)}`].filter(Boolean).join(', '), X + CW, 11, { align: 'right' })
-  font(38, 'display', INK.lit); doc.text(month, X, 38)
+  font(38, 'display', INK.sxpLit); doc.text(month, X, 38)
   font(25, 'display', INK.white); said.forEach((line, n) => doc.text(line, X, 53 + n * 10))
   const left = `${ghs(net, 0)} ${net < 0 ? 'lost' : num(r.section5_consolidated.total_expenses) > 0 ? 'left after expenses' : 'earned, before any expenses are entered'}. `
-  font(9, 'bold', INK.lit); doc.text(left, X, dialsAt - 5); const at = X + doc.getTextWidth(left)
+  font(9, 'bold', INK.sxpLit); doc.text(left, X, dialsAt - 5); const at = X + doc.getTextWidth(left)
   fit(R.comparisonNote(r), 9, 'normal', [213, 217, 221], X + CW - at); doc.text(R.comparisonNote(r), at, dialsAt - 5)
   dials(['Sold a day', 'Total sales', 'Dealer margin', R.netLabel(r)].map(figure).map(x => [x.label, x.value, x.note, x.change]), dialsAt)
   if (sky) {
@@ -187,9 +187,9 @@ export function buildReportPdf(JsPDF, r) {
   y = hero + 4
   ;[['Super', INK.canopy], ['Diesel', INK.dxp], ['Banked', INK.green], ['Credit sales', INK.amber]].forEach(([label, color], n) => {
     const w = (CW - 9) / 4, x = X + n * (w + 3), v = figure(label)
-    fill(INK.tile, x, y, w, 19); fill(color, x, y, 1.4, 19)
-    font(7.5, 'bold', INK.soft); doc.text(label, x + 4, y + 5); fit(v.value, 14, 'bold', INK.text, w - 6); doc.text(v.value, x + 4, y + 11.3)
-    const note = [v.change?.text, v.note].filter(Boolean).join(', '); fit(note, 7.5, 'normal', INK.soft, w - 6); doc.text(note, x + 4, y + 15.9)
+    fill(color, x, y, w, 19, 1.6)
+    font(7.5, 'bold', INK.white); doc.text(label, x + 3, y + 5); fit(v.value, 14, 'bold', INK.white, w - 6); doc.text(v.value, x + 3, y + 11.3)
+    const note = [v.change?.text, v.note].filter(Boolean).join(', '); fit(note, 7.5, 'normal', INK.white, w - 6); doc.text(note, x + 3, y + 15.9)
   })
   y += 25
   floor = H - 33 // the list of parts sits under this on the cover
@@ -254,8 +254,8 @@ export function buildReportPdf(JsPDF, r) {
     if (ranked) {
       const tall = 14 + ranked.best.length * 8.4
       need(tall + 6); y += 2
-      ;[['Best days', ranked.best, INK.canopy, X], ['Slowest days', ranked.slow, INK.mute, right]].forEach(([title, list, color, x]) => {
-        fill(INK.charcoal, x, y, half, tall); fill(color, x, y, half, 1.2)
+      ;[['Best days', ranked.best, INK.canopy, X], ['Slowest days', ranked.slow, INK.charcoal, right]].forEach(([title, list, color, x]) => {
+        fill(color, x, y, half, tall, 2.2)
         font(12, 'display', INK.white); doc.text(title, x + 4, y + 7.6); font(7.5, 'normal', INK.white); doc.text('against the average', x + half - 4, y + 7.4, { align: 'right' })
         list.forEach((d, n) => {
           const ty = y + 16.4 + n * 8.4
@@ -369,8 +369,8 @@ export function buildReportPdf(JsPDF, r) {
   font(12, 'display'); doc.text('Did the money reach the bank?', X, y + 1.5); y += 6.5
   para(b ? 'Running totals through the month. The shaded gap is money not banked yet.' : r.section12_banking_health?.reason || 'Not enough records to check the banking.', { after: 2 })
   if (b) {
-    const series = [{ key: 'expected', color: INK.charcoal }, { key: 'banked', color: INK.green }]
-    legend(doc, X, y + 1, [['Should be banked', INK.charcoal], ['Banked', INK.green]]); y += 6
+    const series = [{ key: 'expected', color: INK.charcoal }, { key: 'banked', color: INK.orange }]
+    legend(doc, X, y + 1, [['Should be banked', INK.charcoal], ['Banked', INK.orange]]); y += 6
     lines(doc, { x: X, y, w: CW, h: 40, points: r.section12_banking_health.series, series }); y += 48
     table([['', false], ['', false], ['GHS', true]], b.rows.map(([label, value, note, strong]) => [{ text: label, bold: strong }, { text: note, color: INK.faint }, { text: value < 0 ? signed(value) : money(value), bold: strong }]),
       { foot: [b.gap > 0.005 ? 'Banked less than expected by' : 'Banked more than expected by', '', { text: money(Math.abs(b.gap)), color: b.gap > 0.005 ? INK.red : INK.green }] })

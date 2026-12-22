@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bank, CalendarCheck, Certificate, ChartBar, ClockCounterClockwise, Cylinder, DotsThree, FileXls, GasPump, Gauge, House, Key,
-  MagnifyingGlass, Receipt, SignOut, SlidersHorizontal, Tag, Truck, UserGear, UsersThree, Wallet,
+  MagnifyingGlass, Receipt, SignOut, Sparkle, SlidersHorizontal, Tag, Truck, UserGear, UsersThree, Wallet,
 } from '@phosphor-icons/react'
 import { useAuth } from '../context/AuthContext'
 import api, { errorText } from '../lib/api'
 import { initials } from '../lib/format'
+import { motionOK, setMotion, useDirection, useMarker } from '../lib/motion'
 import { Modal, TextField } from './ui'
 import { useToast } from './Toast'
 
@@ -111,6 +112,9 @@ export default function Layout() {
   const items = groups.flatMap(g => g.items)
   const here = items.find(i => i.path === pathname)
   const close = useCallback(() => setOpen(null), [])
+  const [moving, setMoving] = useState(motionOK)
+  const way = useDirection(items.findIndex(i => i.path === pathname))
+  const navMark = useMarker(pathname), tabMark = useMarker(pathname)
 
   useEffect(() => {
     main.current?.scrollTo(0, 0)
@@ -147,6 +151,7 @@ export default function Layout() {
               <div className="menu">
                 <div><strong>{user.name}</strong><p>{ROLE[user.role]}</p></div>
                 <button onClick={() => setOpen('password')}><Key size={18} /> Change password</button>
+                <button role="switch" aria-checked={moving} onClick={() => { setMotion(!moving); setMoving(!moving) }}><Sparkle size={18} /> Motion <b>{moving ? 'On' : 'Off'}</b></button>
                 <button onClick={() => logout()}><SignOut size={18} /> Sign out</button>
               </div>
             )}
@@ -155,6 +160,7 @@ export default function Layout() {
       </header>
 
       <nav className="nav" aria-label="Screens">
+        <span className="marker" ref={navMark} aria-hidden="true" />
         {groups.map(g => (
           <div key={g.title}>
             <h2>{g.title}</h2>
@@ -165,9 +171,10 @@ export default function Layout() {
         ))}
       </nav>
 
-      <main className="main" ref={main} id="main"><Outlet /></main>
+      <main className="main" ref={main} id="main" style={{ '--way': way }}><Outlet /></main>
 
       <nav className={`tabbar ${short ? 'is-short' : ''}`} aria-label="Main screens">
+        <span className="marker" ref={tabMark} aria-hidden="true" />
         {(short ? items : tabs).map(({ path, label, icon: Icon }) => (
           <NavLink key={path} to={path} end><Icon size={22} aria-hidden="true" />{label}</NavLink>
         ))}

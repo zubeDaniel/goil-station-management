@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { niceScale } from '../lib/scale'
 import { compact, litres as fmtLitres, money, percent, signed, sum } from '../lib/format'
 import { dayMonth, dayShort } from '../lib/dates'
+import { useSeen } from '../lib/motion'
 
 // Plain SVG, drawn at the size it is shown so text stays the same size on a phone
 // and a monitor. Every chart has a tooltip; the figures behind each one are also
@@ -23,12 +24,13 @@ function useWidth() {
 
 export function Frame({ height, label, legend, children }) {
   const [ref, width] = useWidth()
+  const [seen, state] = useSeen()
   const [tip, setTip] = useState(null)
   const x = tip ? Math.min(Math.max(tip.x, 84), Math.max(width - 84, 84)) : 0
   return (
-    <figure>
+    <figure ref={seen}>
       {legend}
-      <div className="chart" ref={ref} style={{ height }} onPointerLeave={() => setTip(null)}>
+      <div className={`chart ${state}`} ref={ref} style={{ height }} onPointerLeave={() => setTip(null)}>
         {width > 0 && <svg width={width} height={height} role="img" aria-label={label}>{children(width, setTip)}</svg>}
         {tip && (
           <div className="tip" style={{ left: x, top: tip.y }}>
@@ -73,22 +75,24 @@ export function DayBars({ days, slots, average, marks = [], height = 230, label 
             const gap = d && d.sxp > 0 && d.dxp > 0 ? 2 : 0
             return (
               <g key={date}>
+                <g className="grow" style={{ '--i': i, '--o': `${y(0)}px` }}>
                 {d && d.sxp > 0 && (d.dxp > 0
                   ? <rect x={x} y={y(d.sxp)} width={bw} height={y(0) - y(d.sxp)} fill={COLOR.sxp} />
                   : <path d={capped(x, y(d.sxp), bw, y(0) - y(d.sxp))} fill={COLOR.sxp} />)}
                 {d && d.dxp > 0 && <path d={capped(x, y(d.sxp + d.dxp), bw, Math.max(y(d.sxp) - y(d.sxp + d.dxp) - gap, 1))} fill={COLOR.dxp} />}
+                </g>
                 {i % every === 0 && <text x={cx} y={height - 6} textAnchor="middle">{dayMonth(date)}</text>}
                 <rect className="hit" x={cx - step / 2} y={top} width={step} height={height - top - bottom}
                   onPointerEnter={() => setTip({ x: cx, y: d ? y(d.sxp + d.dxp) : y(0), title: dayShort(date), rows: d ? [['Super', fmtLitres(d.sxp)], ['Diesel', fmtLitres(d.dxp)], ['Total', fmtLitres(d.sxp + d.dxp)]] : [['No reading', '']] })} />
               </g>
             )
           })}
-          {average > 0 && <g pointerEvents="none"><line className="ref" x1={LEFT} x2={w} y1={y(average)} y2={y(average)} /><text className="strong" x={w} y={y(average) - 6} textAnchor="end" style={{ paintOrder: 'stroke', stroke: 'var(--sheet)', strokeWidth: 4 }}>Average {money(average, 0)} L</text></g>}
+          {average > 0 && <g className="late" pointerEvents="none"><line className="ref" x1={LEFT} x2={w} y1={y(average)} y2={y(average)} /><text className="strong" x={w} y={y(average) - 6} textAnchor="end" style={{ paintOrder: 'stroke', stroke: 'var(--sheet)', strokeWidth: 4 }}>Average {money(average, 0)} L</text></g>}
           {marks.map((m, i) => {
             const at = dates.indexOf(m.date)
             if (at < 0) return null
             const mx = LEFT + step * at, end = mx > w * 0.65
-            return <g key={i} pointerEvents="none"><line x1={mx} x2={mx} y1={14} y2={y(0)} stroke="var(--ink)" strokeWidth="1" /><text className="strong" x={mx + (end ? -5 : 5)} y={12} textAnchor={end ? 'end' : 'start'}>{m.label}</text></g>
+            return <g key={i} className="late" pointerEvents="none"><line x1={mx} x2={mx} y1={14} y2={y(0)} stroke="var(--ink)" strokeWidth="1" /><text className="strong" x={mx + (end ? -5 : 5)} y={12} textAnchor={end ? 'end' : 'start'}>{m.label}</text></g>
           })}
         </>)
       }}
@@ -111,11 +115,13 @@ export function Lines({ points, series, height = 230, format = compact, tipForma
         const every = Math.ceil(56 / step)
         return (<>
           <Grid scale={scale} y={y} x0={LEFT} x1={w} format={format} />
+          <g className="draw">
           {band && points.length > 1 && <path d={`${path(band[0])}${[...points].reverse().map((p, i) => `L${x(points.length - 1 - i)},${y(p[band[1]])}`).join('')}Z`} fill="var(--ink)" opacity=".07" />}
           {series.length === 1 && points.length > 1 && <path d={`${path(series[0].key)}V${y(0)}H${x(0)}Z`} fill={series[0].color} opacity=".1" />}
-          {refs.map(r => <g key={r.label}><line className="ref" x1={LEFT} x2={w} y1={y(r.value)} y2={y(r.value)} /><text className="strong" x={w} y={y(r.value) - 6} textAnchor="end">{r.label}</text></g>)}
-          {series.map(s => <path key={s.key} d={path(s.key)} fill="none" stroke={s.color} strokeWidth={s.width || 2} strokeLinejoin="round" strokeLinecap="round" />)}
-          {series.length === 1 && points.map((p, i) => (p.received > 0 ? <circle key={p.date} cx={x(i)} cy={y(p[series[0].key])} r="4.5" fill={series[0].color} stroke="var(--sheet)" strokeWidth="2" /> : null))}
+          </g>
+          {refs.map(r => <g key={r.label} className="late"><line className="ref" x1={LEFT} x2={w} y1={y(r.value)} y2={y(r.value)} /><text className="strong" x={w} y={y(r.value) - 6} textAnchor="end">{r.label}</text></g>)}
+          <g className="draw">{series.map(s => <path key={s.key} d={path(s.key)} fill="none" stroke={s.color} strokeWidth={s.width || 2} strokeLinejoin="round" strokeLinecap="round" />)}</g>
+          {series.length === 1 && points.map((p, i) => (p.received > 0 ? <circle key={p.date} className="late" cx={x(i)} cy={y(p[series[0].key])} r="4.5" fill={series[0].color} stroke="var(--sheet)" strokeWidth="2" /> : null))}
           {points.map((p, i) => (
             <g key={p.date}>
               {i % every === 0 && <text x={x(i)} y={height - 6} textAnchor="middle">{dayMonth(p.date)}</text>}
@@ -145,7 +151,7 @@ export function OverUnder({ points, unit = 'L', tolerance = 0, height = 170, lab
             const cx = LEFT + step * (i + 0.5), h = Math.max(Math.abs(p.value) * k, p.value ? 1 : 0)
             return (
               <g key={p.date}>
-                <rect x={cx - bw / 2} y={p.value > 0 ? mid - h : mid} width={bw} height={h} fill={Math.abs(p.value) <= tolerance ? '#818B93' : p.value < 0 ? 'var(--red)' : tolerance ? 'var(--amber)' : 'var(--green)'} />
+                <rect className="grow" style={{ '--i': i, '--o': `${mid}px` }} x={cx - bw / 2} y={p.value > 0 ? mid - h : mid} width={bw} height={h} fill={Math.abs(p.value) <= tolerance ? '#8C96A1' : p.value < 0 ? 'var(--red)' : tolerance ? 'var(--amber)' : 'var(--green)'} />
                 {i % every === 0 && <text x={cx} y={height - 6} textAnchor="middle">{dayMonth(p.date)}</text>}
                 <rect className="hit" x={cx - step / 2} y={top} width={step} height={height - top - bottom}
                   onPointerEnter={() => setTip({ x: cx, y: mid - Math.max(p.value, 0) * k, title: dayShort(p.date), rows: [[p.value < 0 ? 'Short by' : 'Over by', `${money(Math.abs(p.value))} ${unit}`]] })} />
@@ -175,11 +181,11 @@ export function Columns({ rows, height = 200, unit = 'L', stacked = false, label
             const cx = LEFT + step * (i + 0.5), v = total(r)
             return (
               <g key={r.label}>
-                {stacked ? (<>
+                <g className="grow" style={{ '--i': i * 4, '--o': `${y(0)}px` }}>{stacked ? (<>
                   {r.sxp > 0 && <rect x={cx - bw / 2} y={y(r.sxp)} width={bw} height={y(0) - y(r.sxp)} fill={COLOR.sxp} />}
                   {r.dxp > 0 && <path d={capped(cx - bw / 2, y(v), bw, Math.max(y(r.sxp) - y(v) - 2, 1))} fill={COLOR.dxp} />}
-                </>) : v > 0 && <path d={capped(cx - bw / 2, y(v), bw, y(0) - y(v))} fill={v === best ? 'var(--orange)' : 'var(--chart-rest, #818B93)'} />}
-                {v > 0 && step > 38 && <text className="strong" x={cx} y={y(v) - 6} textAnchor="middle">{compact(v)}</text>}
+                </>) : v > 0 && <path d={capped(cx - bw / 2, y(v), bw, y(0) - y(v))} fill={v === best ? 'var(--orange)' : 'var(--chart-rest, #8C96A1)'} />}</g>
+                {v > 0 && step > 38 && <text className="strong late" x={cx} y={y(v) - 6} textAnchor="middle">{compact(v)}</text>}
                 <text x={cx} y={height - 6} textAnchor="middle">{step < 54 ? r.label.slice(0, 3) : r.label}</text>
                 <rect className="hit" x={cx - step / 2} y={top} width={step} height={height - top - bottom}
                   onPointerEnter={() => setTip({ x: cx, y: y(v), title: r.title || r.label, rows: v > 0 ? [...(stacked ? [['Super', fmtLitres(r.sxp)], ['Diesel', fmtLitres(r.dxp)]] : []), [stacked ? 'Total' : 'Average', `${money(v, 0)} ${unit}`], ...(r.note || [])] : [['No records', '']] })} />
@@ -195,8 +201,9 @@ export function Columns({ rows, height = 200, unit = 'L', stacked = false, label
 // Ranked shares. rows: [{ label, value, color }]
 export function Bars({ rows, format = (v) => money(v, 0), share = true }) {
   const max = Math.max(...rows.map(r => r.value), 1), total = sum(rows, 'value')
+  const [ref, state] = useSeen()
   return (
-    <ul className="bars">
+    <ul className={`bars ${state}`} ref={ref}>
       {rows.map(r => (
         <li key={r.label}>
           <span>{r.label}</span>
@@ -225,9 +232,11 @@ export function Skyline({ days, slots, marks = [], height = 150 }) {
           const price = marks.find(m => m.date === date)
           return (
             <g key={date}>
+              <g className="grow" style={{ '--i': i, '--o': `${y(0)}px` }}>
               {d && d.sxp > 0 && <rect x={x} y={y(d.sxp)} width={bw} height={y(0) - y(d.sxp)} fill={lit.sxp} />}
               {d && d.dxp > 0 && <path d={capped(x, y(d.litres), bw, Math.max(y(d.sxp) - y(d.litres) - (d.sxp > 0 ? 2 : 0), 1))} fill={lit.dxp} />}
-              {d && d === best && <text className="strong" x={Math.min(Math.max(cx, 44), w - 44)} y={y(d.litres) - 8} textAnchor="middle">Best, {money(d.litres, 0)} L</text>}
+              </g>
+              {d && d === best && <text className="strong late" x={Math.min(Math.max(cx, 44), w - 44)} y={y(d.litres) - 8} textAnchor="middle">Best, {money(d.litres, 0)} L</text>}
               {i % every === 0 && <text x={cx} y={height - 4} textAnchor="middle">{parseInt(date.slice(8), 10)}</text>}
               <rect className="hit" x={step * i} y={0} width={step} height={height - bottom}
                 onPointerEnter={() => setTip({ x: cx, y: d ? y(d.litres) : y(0), title: dayShort(date), rows: d ? [['Litres', fmtLitres(d.litres)], ['Pump sales', `GHS ${money(d.revenue, 0)}`], ...(price ? [['New price', price.label]] : [])] : [['No reading', '']] })} />
@@ -241,14 +250,15 @@ export function Skyline({ days, slots, marks = [], height = 150 }) {
 
 // The month as a calendar. The darker the day, the more it sold.
 export function MonthCalendar({ weeks, headings }) {
+  const [ref, state] = useSeen()
   return (
-    <div className="cal" role="table" aria-label="Litres sold on each day of the month">
+    <div className={`cal ${state}`} ref={ref} role="table" aria-label="Litres sold on each day of the month">
       <div className="cal-row cal-head" role="row">{headings.map(h => <span key={h} role="columnheader">{h.slice(0, 3)}</span>)}</div>
       {weeks.map((week, i) => (
         <div className="cal-row" role="row" key={i}>
           {week.map((c, j) => (c
             ? (
-              <div key={c.date} role="cell" className={`cal-day l${c.level}`} title={c.recorded ? `${dayShort(c.date)}: GHS ${money(c.revenue, 0)} at the pumps, GHS ${money(c.earnings, 0)} margin` : `${dayShort(c.date)}: nothing recorded`}>
+              <div key={c.date} role="cell" className={`cal-day l${c.level}`} style={{ '--i': i * 7 + j }} title={c.recorded ? `${dayShort(c.date)}: GHS ${money(c.revenue, 0)} at the pumps, GHS ${money(c.earnings, 0)} margin` : `${dayShort(c.date)}: nothing recorded`}>
                 <span>{c.day}</span>{c.mark && <em>{c.mark}</em>}
                 <b>{c.litres > 0 ? money(c.litres, 0) : ''}</b>
               </div>
@@ -275,7 +285,7 @@ export function Fall({ steps, height = 260 }) {
             const words = s.label.split(' ')
             const lines = step < 100 && words.length > 1 ? [words.slice(0, -1).join(' '), words.at(-1)] : [s.label]
             return (
-              <g key={s.label}>
+              <g key={s.label} className="step" style={{ '--i': i }}>
                 {i < steps.length - 1 && <line className="grid" x1={x + bw} x2={x + step} y1={y(s.to)} y2={y(s.to)} />}
                 <rect x={x} y={a} width={bw} height={h} rx="3" fill={color[s.kind]} />
                 <text className="strong" x={x + bw / 2} y={a - 7} textAnchor="middle">{s.value < 0 ? '\u2212' : ''}{money(Math.abs(s.value), 0)}</text>
@@ -292,8 +302,9 @@ export function Fall({ steps, height = 260 }) {
 
 // A tank seen from the side: filled to the last dip, dashed at the lowest point of the month.
 export function TankGauge({ fill, low, fuel, label, children }) {
+  const [ref, state] = useSeen()
   return (
-    <div className={`gauge fuel-${fuel.toLowerCase()}`} role="img" aria-label={label}>
+    <div className={`gauge fuel-${fuel.toLowerCase()} ${state}`} ref={ref} role="img" aria-label={label}>
       <i style={{ height: `${fill * 100}%` }} /><s style={{ bottom: `${low * 100}%` }} /><div>{children}</div>
     </div>
   )
@@ -305,7 +316,7 @@ export function RecordGrid({ dates, rows }) {
     <div className="kept"><table>
       <thead><tr><th>Book</th>{dates.map(d => <th key={d}>{parseInt(d.slice(8), 10)}</th>)}<th className="n">Days</th></tr></thead>
       <tbody>{rows.map(r => (
-        <tr key={r.label}><th scope="row">{r.label}</th>{r.days.map((s, i) => <td key={i}><i className={s} title={`${dayShort(dates[i])}: ${s === 'full' ? 'entered' : s === 'part' ? 'partly entered' : 'not entered'}`} /></td>)}<td className="n">{r.kept} of {dates.length}</td></tr>
+        <tr key={r.label}><th scope="row">{r.label}</th>{r.days.map((s, i) => <td key={i}><i className={s} style={{ '--i': i }} title={`${dayShort(dates[i])}: ${s === 'full' ? 'entered' : s === 'part' ? 'partly entered' : 'not entered'}`} /></td>)}<td className="n">{r.kept} of {dates.length}</td></tr>
       ))}</tbody>
     </table></div>
   )
@@ -314,9 +325,10 @@ export function RecordGrid({ dates, rows }) {
 // Ranked bars split by fuel. rows: [{ label, sxp, dxp, value }]
 export function FuelBars({ rows }) {
   const max = Math.max(...rows.map(r => r.value), 1), total = sum(rows, 'value')
+  const [ref, state] = useSeen()
   return (<>
     <Legend items={FUEL_LEGEND} />
-    <ul className="bars">
+    <ul className={`bars ${state}`} ref={ref}>
       {rows.map(r => (
         <li key={r.label}>
           <span>{r.label}</span>

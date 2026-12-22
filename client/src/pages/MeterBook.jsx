@@ -207,7 +207,7 @@ function DayEntry({ day, reload, onSaved }) {
       </dl>
       <div className="end">
         {dirty && <button className="btn" onClick={() => { setForm(startForm(day)); setSplit(!!savedSplit); setTime(savedSplit); setNewPrice({ SXP: '', DXP: '' }); setDirty(false) }}>Undo changes</button>}
-        <button className="btn btn-primary" onClick={save} disabled={saving || bad || !filled}>{saving ? 'Saving' : anySaved ? 'Update readings' : 'Save readings'}</button>
+        <button className={`btn btn-primary ${saving ? 'is-busy' : ''}`} onClick={save} disabled={saving || bad || !filled}>{saving ? 'Saving' : anySaved ? 'Update readings' : 'Save readings'}</button>
       </div>
     </div>
   </>)

@@ -71,12 +71,13 @@ function DayEntry({ day, reload, onSaved }) {
       </div>
     </div>
     <div className="savebar">
+      {day.meter > 0 && <i className={`so-far ${ok && !waiting ? 'is-even' : ''}`} style={{ transform: `scaleX(${Math.min(Math.max(total / day.meter, 0), 1)})` }} aria-hidden="true" />}
       <dl>
         <div><dt>Sales book</dt><dd>{ghs(total)}</dd></div><div className="minor"><dt>Meters</dt><dd>{ghs(day.meter)}</dd></div>
         {waiting ? day.hasMeter && <div><dt>Still to enter</dt><dd>{ghs(Math.max(day.meter - day.credit.total, 0))}</dd></div> : !blank && <div><dt>{Math.abs(gap) < 0.005 ? 'They agree' : ok ? 'Close enough, apart by' : gap < 0 ? 'Short by' : 'Over by'}</dt><dd className={ok ? 'is-up' : 'is-down'}>{ghs(Math.abs(gap))}</dd></div>}
       </dl>
       <div className="end">{dirty && <button className="btn" onClick={() => { setForm(start()); setDirty(false) }}>Undo changes</button>}
-        <button className="btn btn-primary" onClick={save} disabled={saving || blank}>{saving ? 'Saving' : day.saved ? 'Update sales' : 'Save sales'}</button></div>
+        <button className={`btn btn-primary ${saving ? 'is-busy' : ''}`} onClick={save} disabled={saving || blank}>{saving ? 'Saving' : day.saved ? 'Update sales' : 'Save sales'}</button></div>
     </div>
   </>)
 }

@@ -8,6 +8,7 @@ import { useConfirm } from '../components/Confirm'
 import { useRole } from '../hooks/useRole'
 import { useData } from '../hooks/useData'
 import { Empty, FuelTag, Load, NumberField, Page, SelectField, Sheet, TextField } from '../components/ui'
+import Rolling from '../components/Rolling'
 
 const NAME = { SXP: 'Super', DXP: 'Diesel' }
 
@@ -40,7 +41,7 @@ export default function PriceSettings() {
     <Page title="Prices" lead="Pump prices set by the NPA, and the margin you earn on each litre.">
       <Load from={data}>
         {({ prices, current, setup, suggestions }) => (<>
-          <div className="price-board">{['SXP', 'DXP'].map(f => <div key={f} style={{ '--c': f === 'SXP' ? 'var(--sxp)' : '#7F9FBF' }}><span>{NAME[f]}, per litre</span><b>{current[f] ? money(current[f].price_per_litre, Math.round(num(current[f].price_per_litre) * 1e4) % 100 ? 4 : 2) : 'Not set'}</b><span>{current[f] ? `GHS, since ${dayYear(current[f].effective_date)}` : 'Add a price below'}</span></div>)}</div>
+          <div className="price-board">{['SXP', 'DXP'].map(f => <div key={f} style={{ '--c': f === 'SXP' ? 'var(--sxp)' : '#4C8DDB' }}><span>{NAME[f]}, per litre</span><b>{current[f] ? <Rolling value={money(current[f].price_per_litre, Math.round(num(current[f].price_per_litre) * 1e4) % 100 ? 4 : 2)} /> : 'Not set'}</b><span>{current[f] ? `GHS, since ${dayYear(current[f].effective_date)}` : 'Add a price below'}</span></div>)}</div>
           {isAdmin && suggestions.length > 0 && (
             <Sheet title="Suggested prices" note="Check each one against the NPA bulletin before approving it.">
               <div className="table-wrap"><table><thead><tr><th>Fuel</th><th className="n">Suggested</th><th className="n">Now</th><th>Source</th><th /></tr></thead><tbody>{suggestions.map(s => (

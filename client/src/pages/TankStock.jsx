@@ -104,7 +104,7 @@ function DayEntry({ day, reload, onSaved }) {
     <div className="savebar">
       <dl>{view.map(v => <div key={v.id}><dt>{TANK[v.id]}</dt><dd className={v.variance === null ? '' : v.variance < -0.005 ? 'is-down' : 'is-up'}>{v.variance === null ? 'No dip yet' : `${signed(v.variance)} L`}</dd></div>)}</dl>
       <div className="end">{dirty && <button className="btn" onClick={() => { setForm(start()); setDirty(false) }}>Undo changes</button>}
-        <button className="btn btn-primary" onClick={save} disabled={saving || view.every(v => v.f.dip === '') || view.some(v => v.over)}>{saving ? 'Saving' : anySaved ? 'Update dips' : 'Save dips'}</button></div>
+        <button className={`btn btn-primary ${saving ? 'is-busy' : ''}`} onClick={save} disabled={saving || view.every(v => v.f.dip === '') || view.some(v => v.over)}>{saving ? 'Saving' : anySaved ? 'Update dips' : 'Save dips'}</button></div>
     </div>
   </>)
 }
