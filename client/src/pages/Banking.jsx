@@ -66,7 +66,7 @@ function DayEntry({ date, saved, reload, onSaved }) {
     <div className="savebar">
       <dl><div><dt>Total banked</dt><dd>{ghs(total)}</dd></div></dl>
       <div className="end">{dirty && <button className="btn" onClick={() => { setForm(start()); setDirty(false) }}>Undo changes</button>}
-        <button className="btn btn-primary" onClick={save} disabled={saving || (!saved && !(total > 0))}>{saving ? 'Saving' : saved ? 'Update banking' : 'Save banking'}</button></div>
+        <button className={`btn btn-primary ${saving ? 'is-busy' : ''}`} onClick={save} disabled={saving || (!saved && !(total > 0))}>{saving ? 'Saving' : saved ? 'Update banking' : 'Save banking'}</button></div>
     </div>
   </>)
 }

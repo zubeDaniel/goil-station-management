@@ -1,0 +1,137 @@
+/* ════════════════════════════════════════════════════════════
+   Movement. It comes from the station: figures turn like a pump's counter, tanks
+   fill and settle, saving pours along the button. The rest only shows where
+   something came from or went.
+
+   Rules kept here:
+   - Forms never move while someone is typing, and nothing has to finish before
+     the next tap works.
+   - Only transform, opacity, clip-path and colour move, so old phones keep up.
+   - Entrances use `backwards`, never `both`: a leftover transform would break the
+     sticky save bar.
+   ════════════════════════════════════════════════════════════ */
+:root {
+  --out: cubic-bezier(.16, .84, .3, 1);      /* arrives fast, settles gently */
+  --glide: cubic-bezier(.5, 0, .1, 1);       /* leaves and arrives gently */
+}
+
+/* ── Moving between pages ────────────────────────────────── */
+@keyframes roof { from { transform: translateY(-100%); } }
+@keyframes enter { from { opacity: 0; transform: translate(calc(var(--way, 1) * var(--dx)), calc(var(--way, 1) * var(--dy))); } }
+.canopy { animation: roof .6s var(--out) backwards; }
+.main { --dx: 0px; --dy: 24px; }
+.main > * { animation: enter .46s var(--out) backwards; }
+.main > :nth-child(2) { animation-delay: .05s; } .main > :nth-child(3) { animation-delay: .1s; } .main > :nth-child(n + 4) { animation-delay: .15s; }
+
+/* The white tab behind the open page glides down the menu. */
+.marker { position: absolute; left: 0; top: 0; pointer-events: none; }
+.nav { position: relative; }
+.nav a { position: relative; z-index: 1; transition: color .2s, background .2s; }
+.nav a svg { transition: color .2s, transform .35s var(--out); }
+.nav a:hover svg { transform: translateX(2px); }
+.nav a.active { background: none; box-shadow: none; }
+.nav .marker { border-radius: var(--r); background: var(--sheet); box-shadow: inset 4px 0 0 var(--orange); transition: transform .42s var(--glide); }
+.tabbar { position: relative; }
+.tabbar .marker { border-top: 3px solid var(--orange); transition: transform .38s var(--glide); }
+.tabbar a svg { transition: transform .35s var(--out); }
+
+@media (max-width: 820px) {
+  /* Side to side, the way the tabs are laid out. */
+  .main { --dx: 34px; --dy: 0px; overflow-x: hidden; }
+  .tabbar a.active { box-shadow: none; } .tabbar a.active svg { transform: translateY(-2px); }
+}
+
+/* ── Figures that turn like a pump ───────────────────────── */
+.roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pump .window output .roll, .pump .window output .roll span, .price-board b .roll, .price-board b .roll span { color: inherit; }
+.wheel { position: relative; display: inline-block; overflow: hidden; vertical-align: bottom; line-height: inherit; }
+.wheel i { visibility: hidden; font-style: normal; }
+.wheel b { position: absolute; left: 0; top: 0; font: inherit; font-variation-settings: inherit; white-space: pre; transform: translateY(calc(var(--d) * -10%)); transition: transform calc(.7s + var(--n) * .11s) var(--out); }
+
+/* ── Tanks ───────────────────────────────────────────────── */
+/* Fuel rises to the dip, slops about, then lies flat. */
+@keyframes rise { from { transform: translateY(var(--up)); } }
+@keyframes slosh { 0% { transform: translateX(-130px) scaleY(1); } 55% { transform: translateX(-40px) scaleY(.7); } 100% { transform: translateX(0) scaleY(0); } }
+.tank .fill { animation: none; }
+.tank .rise { animation: rise 1.5s var(--out) backwards .15s; }
+.tank .wave { transform-origin: 0 var(--top); transform: scaleY(0); animation: slosh 3.2s ease-out; }
+.gauge i { transform-origin: bottom; transition: transform 1.3s var(--out); } .gauge.is-waiting i { transform: scaleY(0); }
+.gauge s { transition: opacity .4s 1s; } .gauge.is-waiting s { opacity: 0; }
+
+/* ── Charts ──────────────────────────────────────────────── */
+/* Each draws itself once, the first time it is reached. --o is its baseline, --i its turn. */
+.chart .grow { transform-origin: 0 var(--o); transition: transform .62s var(--out); transition-delay: calc(min(var(--i), 40) * 13ms); }
+.chart .late { transition: opacity .35s .6s; }
+.chart .draw { transition: clip-path 1.15s var(--glide); clip-path: inset(-12px); }
+.chart .step { transition: opacity .3s, transform .5s var(--out); transition-delay: calc(var(--i) * 95ms); }
+.chart.is-waiting .grow { transform: scaleY(0); }
+.chart.is-waiting .late { opacity: 0; }
+.chart.is-waiting .draw { clip-path: inset(-12px 100% -12px -12px); }
+.chart.is-waiting .step { opacity: 0; transform: translateY(-14px); }
+.chart .hit { transition: fill .15s; }
+@keyframes tip { from { opacity: 0; } }
+.tip { animation: tip .14s ease-out; transition: left .16s var(--out), top .16s var(--out); }
+
+.bars .track i { transform-origin: left; transition: transform .7s var(--out); }
+.bars li:nth-child(2) i { transition-delay: .05s; } .bars li:nth-child(3) i { transition-delay: .1s; } .bars li:nth-child(4) i { transition-delay: .15s; } .bars li:nth-child(n + 5) i { transition-delay: .2s; }
+.bars.is-waiting .track i { transform: scaleX(0); }
+@keyframes along { from { transform: scaleX(0); } }
+.meter i { transform-origin: left; animation: along .8s var(--out) backwards .15s; }
+
+/* Calendar days and entered squares appear in date order. */
+.cal-day { transition: opacity .3s, transform .4s var(--out); transition-delay: calc(var(--i, 0) * 16ms); }
+.cal.is-waiting .cal-day { opacity: 0; transform: scale(.8); }
+@keyframes stamp { from { opacity: 0; transform: scale(.3); } }
+.books .cell.done, .kept i { animation: stamp .34s var(--out) backwards; animation-delay: calc(.12s + var(--i, 0) * 24ms); }
+.done-note svg { animation: stamp .4s var(--out) backwards .55s; }
+
+/* ── Report parts ────────────────────────────────────────── */
+.report-tabs a { transition: background .25s, color .25s; }
+@keyframes part { from { opacity: 0; transform: translateX(calc(var(--way, 1) * 26px)); } }
+@keyframes sign { from { clip-path: inset(0 0 58% 0); } to { clip-path: inset(0); } }
+.report-part > * { animation: part .42s var(--out) backwards .08s; }
+.report-part > .sign { animation: sign .36s var(--glide) backwards; }
+
+/* ── Dialogs, menu and messages ──────────────────────────── */
+@keyframes lift { from { opacity: 0; transform: translateY(18px) scale(.97); } }
+@keyframes sink { to { opacity: 0; transform: translateY(10px) scale(.985); } }
+@keyframes dim { from { opacity: 0; } }
+@keyframes undim { to { background: transparent; } }
+.modal[open] .modal-box { animation: lift .3s var(--out) backwards; }
+.modal[open]::backdrop { animation: dim .22s ease-out backwards; }
+.modal.is-parting { position: fixed; inset: 0; width: auto; max-width: none; max-height: none; margin: 0; z-index: 90; pointer-events: none; background: rgb(20 22 25 / .55); animation: undim .19s ease-in forwards; }
+.modal.is-parting .modal-box { animation: sink .19s ease-in forwards; }
+@keyframes unfold { from { opacity: 0; transform: translateY(-6px) scale(.96); } }
+.canopy .menu button b { margin-left: auto; font-weight: 600; color: var(--ink-3); }
+.menu { transform-origin: calc(100% - 24px) 0; animation: unfold .2s var(--out) backwards; }
+
+@keyframes toast { from { opacity: 0; transform: translateX(36px); } }
+@keyframes toast-out { to { opacity: 0; transform: translateX(36px); } }
+.toast { animation: toast .34s var(--out) backwards; }
+.toast.is-leaving { animation: toast-out .2s ease-in forwards; }
+.toast > svg { animation: stamp .42s var(--out) backwards .14s; }
+
+/* ── Buttons and saving ──────────────────────────────────── */
+.btn { transition: background .16s, border-color .16s, color .16s, opacity .2s, transform .16s var(--out); }
+.btn:active:not(:disabled) { transform: scale(.97); }
+.icon-btn, .canopy-btn, .seg button, .seg a, .choices label { transition: background .16s, color .16s, border-color .16s; }
+.covers .tag, .pump-entry > header .tag { animation: stamp .32s var(--out) backwards; }
+/* Saving pours along the button until the server answers, like signing in does. */
+.savebar .btn-primary { position: relative; overflow: hidden; isolation: isolate; }
+.savebar .btn-primary.is-busy { opacity: 1; cursor: wait; }
+.savebar .btn-primary.is-busy::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--canopy-deep); transform-origin: left; animation: pour 3s cubic-bezier(.1, .7, .2, 1) forwards; }
+.savebar dd { transition: color .25s; }
+/* How much of the meters' total is accounted for, filling as amounts are typed. */
+.savebar .so-far { position: absolute; inset: 0 0 auto; height: 4px; background: var(--orange); transform-origin: left; transition: transform .45s var(--out), background .3s; }
+.savebar .so-far.is-even { background: #7ED3A0; }
+
+/* ── With motion off (see lib/motion.js), and on paper ────── */
+:root[data-motion='off'] *, :root[data-motion='off'] *::before, :root[data-motion='off'] *::after, :root[data-motion='off'] *::backdrop {
+  animation-delay: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important;
+}
+:root[data-motion='off'] .cloud { animation: none !important; transform: translateX(var(--rest)); } :root[data-motion='off'] .glint { display: none; }
+@media print {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .chart .grow, .chart .step, .bars .track i, .cal-day, .gauge i { opacity: 1 !important; transform: none !important; }
+  .chart .late { opacity: 1 !important; } .chart .draw { clip-path: none !important; }
+}

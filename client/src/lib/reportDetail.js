@@ -16,8 +16,8 @@ const millions = (v) => (Math.abs(v) >= 1e6 ? `GHS ${(v / 1e6).toFixed(2)}M` : g
 
 // Each part's colour and its wash, the same on the page (report.css) and in the PDF.
 export const PART_COLOR = {
-  summary: ['#2B3137', '#E7EAEB'], fuel: ['#9E5836', '#F2E9E2'], stock: ['#4A6F94', '#E3E9EF'], credit: ['#765623', '#EFE8D8'],
-  money: ['#3F6B53', '#E3EBE5'], checks: ['#2B3137', '#E7EAEB'], daily: ['#2B3137', '#E7EAEB'],
+  summary: ['#1C1C1E', '#EDEEF0'], fuel: ['#C84F12', '#FDF0E7'], stock: ['#1F5FA8', '#E9F0FA'], credit: ['#8A4B08', '#FCF1DC'],
+  money: ['#1A6B3A', '#E6F3EB'], checks: ['#1C1C1E', '#EDEEF0'], daily: ['#1C1C1E', '#EDEEF0'],
 }
 
 // ── What each part comes down to ───────────────────────────────

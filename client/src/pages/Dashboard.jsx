@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { useData } from '../hooks/useData'
 import { Load, Page, Sheet, Variance } from '../components/ui'
 import { DayBars } from '../components/charts'
+import Rolling from '../components/Rolling'
 import { addDays, dayLong, dayMonth, dayShort, dayYear, monthName, today } from '../lib/dates'
 import { ghs, litres, money, num, percent, SALES_TOLERANCE } from '../lib/format'
 
@@ -30,11 +31,11 @@ function PumpReadout({ data }) {
     <section className="pump" aria-label="Latest trading day">
       <h2>{latest ? dayLong(latest.date) : 'No trading days yet'}</h2>
       <p>{latest ? `The latest day in the books, entered on ${dayShort(latest.entry_date)}` : 'Figures appear here once the first meter readings are saved.'}</p>
-      <div className="window lead"><span>Sales</span><output>{money(latest?.revenue ?? 0)}<small>GHS</small></output></div>
-      <div className="window"><span>Volume</span><output>{money(latest?.litres ?? 0)}<small>litres</small></output></div>
-      <div className="window"><span>Dealer margin</span><output>{money(latest?.earnings ?? 0)}<small>GHS</small></output></div>
+      <div className="window lead"><span>Sales</span><output><Rolling value={money(latest?.revenue ?? 0)} /><small>GHS</small></output></div>
+      <div className="window"><span>Volume</span><output><Rolling value={money(latest?.litres ?? 0)} /><small>litres</small></output></div>
+      <div className="window"><span>Dealer margin</span><output><Rolling value={money(latest?.earnings ?? 0)} /><small>GHS</small></output></div>
       <div className="grades">
-        {[['SXP', 'Super', 'var(--sxp)', latest?.sxp], ['DXP', 'Diesel', '#7F9FBF', latest?.dxp]].map(([f, name, c, l]) => (
+        {[['SXP', 'Super', 'var(--sxp)', latest?.sxp], ['DXP', 'Diesel', '#4C8DDB', latest?.dxp]].map(([f, name, c, l]) => (
           <div key={f} style={{ '--c': c }}>
             <span>{name}</span><b>{litres(l ?? 0)}</b>
             <span>{prices[f] ? `${money(prices[f].price)} per litre today` : 'No price set'}</span>
@@ -61,7 +62,7 @@ function TodaysBooks({ data }) {
               {log.map((d, i) => (
                 <td key={d.date} className={i < cutoff ? 'old' : ''}>
                   {d[b.key]
-                    ? <span className="cell done" title={`${b.label}, ${dayShort(d.date)}: done`}><span className="sr-only">done</span></span>
+                    ? <span className="cell done" style={{ '--i': i }} title={`${b.label}, ${dayShort(d.date)}: done`}><span className="sr-only">done</span></span>
                     : <Link className="cell todo" to={`${b.path}?date=${d.date}`} title={`${b.label}, ${dayShort(d.date)}: not entered`}><span className="sr-only">not entered, open</span></Link>}
                 </td>
               ))}
@@ -76,6 +77,9 @@ function TodaysBooks({ data }) {
   )
 }
 
+// The surface while the tank settles: three swells, wider than the tank so they can travel.
+const WAVE = (y) => `M0,${y}${'q32.5,-9 65,0t65,0'.repeat(3)}V${y + 1}H0Z`
+
 // An underground tank seen from the side, filled to the last dip.
 function Tank({ tank }) {
   const id = useId()
@@ -88,8 +92,13 @@ function Tank({ tank }) {
       <h3>{tank.label}, {tank.fuel_type === 'SXP' ? 'Super' : 'Diesel'}<span>{tank.level === null ? '' : percent(share * 100, 0)}</span></h3>
       <svg viewBox="0 0 260 96" role="img" aria-label={tank.level === null ? 'No dip recorded' : `${money(tank.level, 0)} of ${money(tank.capacity, 0)} litres`}>
         <defs><clipPath id={id}><rect x="4" y="4" width="252" height={H - 8} rx="40" /></clipPath></defs>
-        <rect x="4" y="4" width="252" height={H - 8} rx="40" fill="#D3D8DA" />
-        <g clipPath={`url(#${id})`}>{share > 0 && <rect className="fill" x="0" y={top} width="260" height={H - top} fill={color} />}
+        <rect x="4" y="4" width="252" height={H - 8} rx="40" fill="#DDE2E7" />
+        <g clipPath={`url(#${id})`}>{share > 0 && (
+            <g className="rise" style={{ '--up': `${H - top + 8}px`, '--top': `${top}px` }} fill={color}>
+              <rect className="fill" x="0" y={top} width="260" height={H - top + 8} />
+              {share < 0.97 && <path className="wave" d={WAVE(top)} />}
+            </g>
+          )}
           {[0.25, 0.5, 0.75].map(t => <line key={t} x1="244" x2="256" y1={4 + (H - 8) * t} y2={4 + (H - 8) * t} stroke="#fff" strokeWidth="2" />)}</g>
         <rect x="4" y="4" width="252" height={H - 8} rx="40" fill="none" stroke="var(--charcoal)" strokeWidth="4" />
         <text x="130" y="56" textAnchor="middle" fontSize="25" fontWeight="680" fill="#fff" stroke="var(--charcoal)" strokeWidth="5" paintOrder="stroke" strokeLinejoin="round">{tank.level === null ? 'No dip' : `${money(tank.level, 0)} L`}</text>
