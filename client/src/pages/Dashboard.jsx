@@ -7,7 +7,7 @@ import { useData } from '../hooks/useData'
 import { Load, Page, Sheet, Variance } from '../components/ui'
 import { DayBars } from '../components/charts'
 import { addDays, dayLong, dayMonth, dayShort, dayYear, monthName, today } from '../lib/dates'
-import { ghs, litres, money, num, percent } from '../lib/format'
+import { ghs, litres, money, num, percent, SALES_TOLERANCE } from '../lib/format'
 
 const BOOKS = [
   { key: 'meter', label: 'Meter book', path: '/meter' },
@@ -34,7 +34,7 @@ function PumpReadout({ data }) {
       <div className="window"><span>Volume</span><output>{money(latest?.litres ?? 0)}<small>litres</small></output></div>
       <div className="window"><span>Dealer margin</span><output>{money(latest?.earnings ?? 0)}<small>GHS</small></output></div>
       <div className="grades">
-        {[['SXP', 'Super', 'var(--sxp)', latest?.sxp], ['DXP', 'Diesel', '#4C8DDB', latest?.dxp]].map(([f, name, c, l]) => (
+        {[['SXP', 'Super', 'var(--sxp)', latest?.sxp], ['DXP', 'Diesel', '#7F9FBF', latest?.dxp]].map(([f, name, c, l]) => (
           <div key={f} style={{ '--c': c }}>
             <span>{name}</span><b>{litres(l ?? 0)}</b>
             <span>{prices[f] ? `${money(prices[f].price)} per litre today` : 'No price set'}</span>
@@ -88,7 +88,7 @@ function Tank({ tank }) {
       <h3>{tank.label}, {tank.fuel_type === 'SXP' ? 'Super' : 'Diesel'}<span>{tank.level === null ? '' : percent(share * 100, 0)}</span></h3>
       <svg viewBox="0 0 260 96" role="img" aria-label={tank.level === null ? 'No dip recorded' : `${money(tank.level, 0)} of ${money(tank.capacity, 0)} litres`}>
         <defs><clipPath id={id}><rect x="4" y="4" width="252" height={H - 8} rx="40" /></clipPath></defs>
-        <rect x="4" y="4" width="252" height={H - 8} rx="40" fill="#DDE2E7" />
+        <rect x="4" y="4" width="252" height={H - 8} rx="40" fill="#D3D8DA" />
         <g clipPath={`url(#${id})`}>{share > 0 && <rect className="fill" x="0" y={top} width="260" height={H - top} fill={color} />}
           {[0.25, 0.5, 0.75].map(t => <line key={t} x1="244" x2="256" y1={4 + (H - 8) * t} y2={4 + (H - 8) * t} stroke="#fff" strokeWidth="2" />)}</g>
         <rect x="4" y="4" width="252" height={H - 8} rx="40" fill="none" stroke="var(--charcoal)" strokeWidth="4" />
@@ -120,7 +120,7 @@ function buildAttention(d) {
     else if (c.balance / c.limit >= 0.8) out.push({ tone: c.balance >= c.limit ? 'bad' : 'warn', to: '/creditors', title: `${c.name} is ${c.balance >= c.limit ? 'over' : 'near'} the credit limit`, text: `Owes ${ghs(c.balance)} of ${ghs(c.limit, 0)}.` })
   })
   const gap = d.latest_sales_check
-  if (gap && Math.abs(gap.variance) > 10) out.push({ tone: 'warn', to: `/sales?date=${gap.entry_date}`, title: `Sales book is ${gap.variance < 0 ? 'short' : 'over'}`, text: `${ghs(Math.abs(gap.variance))} ${gap.variance < 0 ? 'less' : 'more'} than the meters on the entry for ${dayShort(gap.entry_date)}.` })
+  if (gap && Math.abs(gap.variance) > SALES_TOLERANCE) out.push({ tone: 'warn', to: `/sales?date=${gap.entry_date}`, title: `Sales book is ${gap.variance < 0 ? 'short' : 'over'}`, text: `${ghs(Math.abs(gap.variance))} ${gap.variance < 0 ? 'less' : 'more'} than the meters on the entry for ${dayShort(gap.entry_date)}.` })
   if (d.unavailable.length) out.push({ tone: 'info', title: 'Some figures are missing', text: `Could not load: ${d.unavailable.join(', ')}. Reload to try again.` })
   const rank = { bad: 0, warn: 1, info: 2 }
   return out.sort((a, b) => rank[a.tone] - rank[b.tone])
@@ -167,7 +167,7 @@ export default function Dashboard() {
                   <div className="tanks">{d.tanks.map(t => <Tank key={t.tank_id} tank={t} />)}</div>
                 </Sheet>
               </div>
-              <div className="stack">
+              <div className="stack home-todo">
                 <TodaysBooks data={d} />
                 <Sheet title="Needs attention">
                   <ul className="attention">

@@ -18,4 +18,8 @@ const netOfRtt = (r) => {
   return litres > 0 ? amount - rtt * (amount / litres) : amount;
 };
 
-module.exports = { TANKS, num, sumBy, pct, netOfRtt };
+// The sales book and the meters may differ by this many GHS in a day before the report
+// says so. client/src/lib/format.js has the same figure.
+const SALES_TOLERANCE = 50;
+
+module.exports = { SALES_TOLERANCE, TANKS, num, sumBy, pct, netOfRtt };

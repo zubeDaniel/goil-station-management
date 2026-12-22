@@ -80,8 +80,10 @@ function Payment({ creditor, payment, onClose, onSaved }) {
 // Sales and payments in the order they were recorded, with a running balance.
 function Statement({ creditor, sales, version, onClose, onEdit, onReverse }) {
   const payments = useData(() => api.get('/creditors/payments', { params: { creditor_id: creditor.id } }).then(r => r.data), `${creditor.id}|${version}`)
+  // Only the printed heading needs this, so a failure leaves the station's usual name.
+  const station = useData(() => api.get('/setup').then(r => r.data)).data
   return (
-    <Modal title={creditor.name} note={[creditor.contact_name, creditor.contact_phone, `Statement on ${dayYear(today())}`].filter(Boolean).join(', ')} size="lg" onClose={onClose}
+    <Modal title={creditor.name} letterhead={<><strong>{station?.station_name || 'Kuntunso GOIL Station'}</strong>{station?.location && <span>{station.location}</span>}</>} note={[creditor.contact_name, creditor.contact_phone, `Statement on ${dayYear(today())}`].filter(Boolean).join(', ')} size="lg" onClose={onClose}
       footer={<><button className="btn" onClick={() => window.print()}><Printer size={18} /> Print</button><button className="btn btn-primary" onClick={onClose}>Close</button></>}>
       <Load from={payments}>
         {paid => {

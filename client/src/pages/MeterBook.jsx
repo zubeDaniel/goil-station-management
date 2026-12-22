@@ -201,9 +201,9 @@ function DayEntry({ day, reload, onSaved }) {
     </div>
     <div className="savebar">
       <dl>
-        <div><dt>Super</dt><dd>{litres(total('SXP'), 2)}</dd></div><div><dt>Diesel</dt><dd>{litres(total('DXP'), 2)}</dd></div>
+        <div className="minor"><dt>Super</dt><dd>{litres(total('SXP'), 2)}</dd></div><div className="minor"><dt>Diesel</dt><dd>{litres(total('DXP'), 2)}</dd></div>
         {split && <div><dt>Before the change</dt><dd>{ghs(sum(lines, 'a1'))}</dd></div>}{split && <div><dt>After</dt><dd>{ghs(sum(lines, 'a2'))}</dd></div>}
-        <div><dt>Sales</dt><dd>{ghs(sales)}</dd></div><div><dt>Dealer margin</dt><dd>{ghs(total() * day.margin)}</dd></div>
+        <div><dt>Sales</dt><dd>{ghs(sales)}</dd></div><div className="minor"><dt>Dealer margin</dt><dd>{ghs(total() * day.margin)}</dd></div>
       </dl>
       <div className="end">
         {dirty && <button className="btn" onClick={() => { setForm(startForm(day)); setSplit(!!savedSplit); setTime(savedSplit); setNewPrice({ SXP: '', DXP: '' }); setDirty(false) }}>Undo changes</button>}

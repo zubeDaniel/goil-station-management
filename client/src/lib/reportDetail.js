@@ -16,8 +16,8 @@ const millions = (v) => (Math.abs(v) >= 1e6 ? `GHS ${(v / 1e6).toFixed(2)}M` : g
 
 // Each part's colour and its wash, the same on the page (report.css) and in the PDF.
 export const PART_COLOR = {
-  summary: ['#1C1C1E', '#EDEEF0'], fuel: ['#C84F12', '#FDF0E7'], stock: ['#1F5FA8', '#E9F0FA'], credit: ['#8A4B08', '#FCF1DC'],
-  money: ['#1A6B3A', '#E6F3EB'], checks: ['#1C1C1E', '#EDEEF0'], daily: ['#1C1C1E', '#EDEEF0'],
+  summary: ['#2B3137', '#E7EAEB'], fuel: ['#9E5836', '#F2E9E2'], stock: ['#4A6F94', '#E3E9EF'], credit: ['#765623', '#EFE8D8'],
+  money: ['#3F6B53', '#E3EBE5'], checks: ['#2B3137', '#E7EAEB'], daily: ['#2B3137', '#E7EAEB'],
 }
 
 // ── What each part comes down to ───────────────────────────────
@@ -58,7 +58,7 @@ export function takeaway(r, part) {
   }
   if (part === 'checks') {
     const all = checks(r), bad = all.filter(x => x.tone === 'bad' || x.tone === 'warn').length
-    return bad ? `${plural(bad, 'check')} found something to look at.` : all.length ? 'Every check passed.' : 'There is nothing to check yet.'
+    return bad ? `${bad} of ${plural(all.length, 'check')} on the meters and the sales book ${bad === 1 ? 'needs' : 'need'} a look.` : all.length ? 'Every check on the meters and the sales book passed.' : 'There is nothing to check yet.'
   }
   return 'Every entry behind this report, day by day.'
 }
@@ -178,7 +178,8 @@ export function race(r) {
 // Dealer margin down to what is left, one step for each kind of expense.
 export function marginFall(r, most = 5) {
   const s = r.section5_consolidated, all = r.insights.expenses
-  const shown = all.length > most ? all.slice(0, most - 1) : all, rest = all.slice(shown.length)
+  // The station's own "Other" joins the small ones, so the chart never has two bars of that name.
+  const shown = all.length > most ? all.filter(e => e.category !== 'Other').slice(0, most - 1) : all, rest = all.filter(e => !shown.includes(e))
   let level = num(s.dealer_earnings)
   const steps = [{ label: 'Dealer margin', from: 0, to: level, value: level, kind: 'start' }]
   ;[...shown, ...(rest.length ? [{ category: 'Other', amount: sum(rest, 'amount') }] : [])].forEach(e => {

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { CaretLeft, CaretRight, DownloadSimple, X } from '@phosphor-icons/react'
 import { addMonths, monthName, thisMonth } from '../lib/dates'
 import { num, signed } from '../lib/format'
@@ -77,7 +78,9 @@ export const Toggle = ({ checked, onChange, disabled, children }) => (
   </label>
 )
 
-export function Modal({ title, note, onClose, children, footer, size = 'md' }) {
+// Drawn at the end of the page, outside the screen it was opened from, so that printing can hide
+// the screen and keep the dialog. `letterhead` shows on paper only.
+export function Modal({ title, note, onClose, children, footer, letterhead, size = 'md' }) {
   const ref = useRef(null)
   const id = useId()
   useEffect(() => {
@@ -85,19 +88,21 @@ export function Modal({ title, note, onClose, children, footer, size = 'md' }) {
     if (!el.open) el.showModal()
     return () => el.close()
   }, [])
-  return (
+  return createPortal(
     <dialog ref={ref} className={`modal modal-${size}`} aria-labelledby={id}
       onCancel={e => { e.preventDefault(); onClose() }}
       onMouseDown={e => { if (e.target === ref.current) onClose() }}>
       <div className="modal-box">
+        {letterhead && <div className="letterhead">{letterhead}</div>}
         <header>
           <div><h2 id={id}>{title}</h2>{note && <p>{note}</p>}</div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={20} /></button>
+          <button type="button" className="icon-btn no-print" onClick={onClose} aria-label="Close"><X size={20} /></button>
         </header>
         <div className="modal-body">{children}</div>
-        {footer && <footer>{footer}</footer>}
+        {footer && <footer className="no-print">{footer}</footer>}
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
   )
 }
 
@@ -126,9 +131,9 @@ export const Load = ({ from, children, rows }) => {
 export const FuelTag = ({ fuel }) => <span className={`fuel fuel-${(fuel || '').toLowerCase()}`}>{fuel}</span>
 export const Tag = ({ tone = '', children }) => <span className={`tag ${tone}`}>{children}</span>
 
-export const Variance = ({ value, unit = '', tolerance = 0.005 }) => {
+export const Variance = ({ value, unit = '', tolerance = 0.005, over = 'is-up' }) => {
   const v = num(value)
-  return <span className={`variance ${Math.abs(v) <= tolerance ? '' : v > 0 ? 'is-up' : 'is-down'}`}>{signed(v)}{unit}</span>
+  return <span className={`variance ${Math.abs(v) <= tolerance ? '' : v < 0 ? 'is-down' : over}`}>{signed(v)}{unit}</span>
 }
 
 // Any month, not just the last six.

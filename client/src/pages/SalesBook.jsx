@@ -4,7 +4,7 @@ import { PencilSimple, Trash, Warning } from '@phosphor-icons/react'
 import api, { errorText } from '../lib/api'
 import { buildCreditLines } from '../lib/creditLines'
 import { addDays, dayLong, dayShort, monthName, monthRange, today } from '../lib/dates'
-import { downloadCsv, ghs, litres, money, num, signed, sum } from '../lib/format'
+import { downloadCsv, ghs, litres, money, num, SALES_TOLERANCE as TOLERANCE, signed, sum } from '../lib/format'
 import { useToast } from '../components/Toast'
 import { useConfirm } from '../components/Confirm'
 import { useData } from '../hooks/useData'
@@ -19,7 +19,6 @@ const CHANNELS = [
   { key: 'genset_ghs', label: 'Genset' }, { key: 'lubricant_ghs', label: 'Lubricant' },
 ]
 const ALL = [...CHANNELS.slice(0, 2), { key: 'merka_wood_ghs', label: 'Credit' }, ...CHANNELS.slice(2)]
-const TOLERANCE = 10
 
 async function loadDay(date) {
   const on = { params: { start_date: date, end_date: date } }
@@ -42,8 +41,9 @@ function DayEntry({ day, reload, onSaved }) {
   useUnsaved(dirty)
   const total = sum(CHANNELS, c => form[c.key]) + day.credit.total
   const gap = total - day.meter
-  const ok = Math.abs(gap) < TOLERANCE
-  const blank = !day.saved && !day.hasMeter && total === 0 // nothing to save yet
+  const ok = Math.abs(gap) < TOLERANCE + 0.005 // to the pesewa
+  const waiting = !day.saved && CHANNELS.every(c => form[c.key] === '') // nobody has typed anything, so nothing is short yet
+  const blank = !day.saved && total === 0 && (!day.hasMeter || day.meter > 0) // nothing to save yet; a day with no fuel sold can still be saved
   const stale = day.saved && (Math.abs(num(day.saved.merka_wood_ghs) - day.credit.total) >= 0.005 || Math.abs(num(day.saved.meter_amount_ghs) - day.meter) >= 0.02)
 
   const save = async () => {
@@ -72,8 +72,8 @@ function DayEntry({ day, reload, onSaved }) {
     </div>
     <div className="savebar">
       <dl>
-        <div><dt>Sales book</dt><dd>{ghs(total)}</dd></div><div><dt>Meters</dt><dd>{ghs(day.meter)}</dd></div>
-        {!blank && <div><dt>{ok ? 'They agree' : gap < 0 ? 'Short by' : 'Over by'}</dt><dd className={ok ? 'is-up' : 'is-down'}>{ghs(Math.abs(gap))}</dd></div>}
+        <div><dt>Sales book</dt><dd>{ghs(total)}</dd></div><div className="minor"><dt>Meters</dt><dd>{ghs(day.meter)}</dd></div>
+        {waiting ? day.hasMeter && <div><dt>Still to enter</dt><dd>{ghs(Math.max(day.meter - day.credit.total, 0))}</dd></div> : !blank && <div><dt>{Math.abs(gap) < 0.005 ? 'They agree' : ok ? 'Close enough, apart by' : gap < 0 ? 'Short by' : 'Over by'}</dt><dd className={ok ? 'is-up' : 'is-down'}>{ghs(Math.abs(gap))}</dd></div>}
       </dl>
       <div className="end">{dirty && <button className="btn" onClick={() => { setForm(start()); setDirty(false) }}>Undo changes</button>}
         <button className="btn btn-primary" onClick={save} disabled={saving || blank}>{saving ? 'Saving' : day.saved ? 'Update sales' : 'Save sales'}</button></div>
@@ -113,7 +113,7 @@ export default function SalesBook() {
               <thead><tr><th>Date entered</th>{ALL.map(c => <th key={c.key} className="n">{c.label}</th>)}<th className="n">Total</th><th className="n">Meters</th><th className="n">Difference</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>{rows.map(r => (
                 <tr key={r.id} className={r.entry_date === date ? 'is-editing' : ''}><td className="d">{dayShort(r.entry_date)}</td>{ALL.map(c => <td key={c.key} className="n">{num(r[c.key]) ? money(r[c.key]) : ''}</td>)}
-                  <td className="n"><strong>{money(r.total_sales_ghs)}</strong></td><td className="n">{money(r.meter_amount_ghs)}</td><td className="n"><Variance value={r.variance_ghs} tolerance={TOLERANCE} /></td>
+                  <td className="n"><strong>{money(r.total_sales_ghs)}</strong></td><td className="n">{money(r.meter_amount_ghs)}</td><td className="n"><Variance value={r.variance_ghs} tolerance={TOLERANCE} over="is-over" /></td>
                   <td><div className="row-actions"><button className="icon-btn" aria-label={`Edit ${dayShort(r.entry_date)}`} onClick={() => setDate(r.entry_date)}><PencilSimple size={18} /></button><button className="icon-btn is-danger" aria-label={`Delete ${dayShort(r.entry_date)}`} onClick={() => remove(r)}><Trash size={18} /></button></div></td></tr>
               ))}</tbody>
               <tfoot><tr><td>Total</td>{ALL.map(c => <td key={c.key} className="n">{money(sum(rows, c.key))}</td>)}<td className="n">{money(sum(rows, 'total_sales_ghs'))}</td><td className="n">{money(sum(rows, 'meter_amount_ghs'))}</td><td className="n">{signed(sum(rows, 'variance_ghs'))}</td><td /></tr></tfoot>
