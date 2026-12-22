@@ -35,3 +35,7 @@ export function downloadCsv(filename, columns, rows) {
   Object.assign(document.createElement('a'), { href: url, download: filename }).click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
+
+// The sales book and the meters may differ by this many GHS in a day before anyone is told.
+// server/lib/station.js has the same figure for the monthly report.
+export const SALES_TOLERANCE = 50

@@ -1,6 +1,6 @@
 // The figures behind the report's charts. Pure functions over rows the report
 // has already fetched, so the screen and the PDF draw from the same numbers.
-const { TANKS, num, sumBy, pct, netOfRtt } = require('./station');
+const { SALES_TOLERANCE, TANKS, num, sumBy, pct, netOfRtt } = require('./station');
 
 const CHANNELS = [
   ['physical_cash_ghs', 'Cash'], ['momo_ghs', 'MoMo'], ['merka_wood_ghs', 'Credit'], ['gocard_ghs', 'GoCard'],
@@ -103,7 +103,7 @@ function tankHistory(tankStock, deliveries) {
 }
 
 // Days where the Sales Book and the meters disagree by enough to look into.
-function salesGaps(sales, tolerance = 10) {
+function salesGaps(sales, tolerance = SALES_TOLERANCE) {
   return sales.map(s => ({ date: s.entry_date, variance: num(s.variance_ghs) })).filter(s => Math.abs(s.variance) > tolerance);
 }
 

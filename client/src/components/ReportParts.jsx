@@ -56,7 +56,7 @@ function Summary({ r, linkTo }) {
       <h2>{D.takeaway(r, 'summary')}</h2>
       <p className="sub"><span className="left">{ghs(net, 0)}</span> {net < 0 ? 'lost' : num(r.section5_consolidated.total_expenses) > 0 ? 'left after expenses' : 'earned, before any expenses are entered'}. {R.comparisonNote(r)}</p>
       <dl className="dials">
-        {[at('Fuel sold'), at('Total sales'), at('Dealer margin'), at(R.netLabel(r))].map(f => <div key={f.label}><dt>{f.label}</dt><dd className={f.tone}>{f.value}</dd>{note(f)}</div>)}
+        {[at('Sold a day'), at('Total sales'), at('Dealer margin'), at(R.netLabel(r))].map(f => <div key={f.label}><dt>{f.label}</dt><dd className={f.tone}>{f.value}</dd>{note(f)}</div>)}
       </dl>
       {r.insights.daily.length > 0 && <Skyline days={r.insights.daily} slots={R.daySlots(r)} marks={R.priceMarks(r)} />}
     </section>
@@ -71,7 +71,7 @@ function Summary({ r, linkTo }) {
     <div className="cols">
       <Sheet title="The month at a glance" note="Litres sold each day. Point at a day for its sales and margin.">
         <MonthCalendar weeks={D.calendar(r)} headings={D.WEEK} />
-        <p className="cal-key"><span>Quietest</span>{['#FDE9DC', '#F9C9A8', '#F2A270', '#E97D3A', '#A9400C'].map(c => <i key={c} style={{ background: c }} />)}<span>Busiest</span></p>
+        <p className="cal-key"><span>Quietest</span>{['#F0E6DE', '#E6D2C4', '#DAB9A3', '#CB9A7B', '#864828'].map(c => <i key={c} style={{ background: c }} />)}<span>Busiest</span></p>
       </Sheet>
       <Sheet title="Where the margin went" note="In GHS. The dealer earns a fixed amount on each litre, then pays the expenses.">
         <Fall steps={D.marginFall(r)} />
@@ -295,7 +295,7 @@ function Money({ r }) {
     <Sheet title="Did the money reach the bank?" note="Running totals through the month. The shaded gap is money not banked yet.">
       {!b ? <Empty title="Not enough records to tell">{r.section12_banking_health?.reason}</Empty> : (<>
         <Lines points={r.section12_banking_health.series} height={240} label="Money that should be banked and money banked, running totals" band={['expected', 'banked']} tipFormat={v => ghs(v, 0)}
-          series={[{ key: 'expected', label: 'Should be banked', color: 'var(--charcoal)' }, { key: 'banked', label: 'Banked', color: 'var(--orange)' }]} />
+          series={[{ key: 'expected', label: 'Should be banked', color: 'var(--charcoal)' }, { key: 'banked', label: 'Banked', color: 'var(--green)' }]} />
         <div className="cols" style={{ margin: '20px 0 0' }}>
           <div className="table-wrap"><table>
             <tbody>{b.rows.map(([label, value, note, strong]) => <tr key={label}><td>{strong ? <strong>{label}</strong> : label}{note && <span className="sub">{note}</span>}</td><td className="n">{strong ? <strong>{money(value)}</strong> : value < 0 ? signed(value) : money(value)}</td></tr>)}</tbody>

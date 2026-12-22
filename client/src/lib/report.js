@@ -2,7 +2,7 @@
 // always show the same figures in the same words. Takes the report exactly as the
 // server sends it; nothing here fetches, and nothing is laid out for one page.
 import { addDays, dayMonth, monthName, monthRange, prettyDates } from './dates'
-import { ghs, litres, money, num, percent, signed, sum, TANK } from './format'
+import { ghs, litres, money, num, percent, SALES_TOLERANCE, signed, sum, TANK } from './format'
 
 // The server's flags point at these by name ("see Checks"), so keep the titles in step.
 export const SECTIONS = [
@@ -12,7 +12,7 @@ export const SECTIONS = [
 export const FUEL = { SXP: 'Super', DXP: 'Diesel' }
 // A dip this close to the meters needs no second look. Home uses the same line.
 export const DIP_TOLERANCE = 50
-export const SALES_TOLERANCE = 10
+export { SALES_TOLERANCE }
 
 const RANK = { bad: 0, warn: 1, info: 2, good: 3 }
 const worstFirst = (a, b) => RANK[a.tone] - RANK[b.tone]
@@ -54,7 +54,8 @@ export function keyFigures(r) {
   }
   const net = num(s.net_dealer_profit), spent = num(s.total_expenses)
   return [
-    { label: 'Fuel sold', value: litres(s.total_litres), change: change('total_litres'), note: `${litres(r.insights.avg_daily_litres)} a day` },
+    // The headline already gives the month's litres, so this is the average day.
+    { label: 'Sold a day', value: litres(r.insights.avg_daily_litres), note: `on average, over ${plural(r.insights.trading_days, 'day')}` },
     { label: 'Super', value: litres(s.total_sxp_litres), change: change('total_sxp_litres'), note: `${percent(split.sxp.litres_pct, 0)} of litres` },
     { label: 'Diesel', value: litres(s.total_dxp_litres), change: change('total_dxp_litres'), note: `${percent(split.dxp.litres_pct, 0)} of litres` },
     { label: 'Total sales', value: ghs(s.total_revenue, 0), change: change('total_revenue'), note: 'sales book, all channels' },
@@ -251,16 +252,13 @@ export function dailyTables(r) {
   })
   const nozzles = r.insights.nozzles.filter(n => days.some(d => d.nozzles[n] !== undefined))
   return [
-    table('meters', 'Meters', 'Litres by nozzle. Sales are litres times the pump price, less fuel returned to the tank.', [
+    table('meters', 'Meters', `Litres by nozzle. Sales are litres times the pump price, less fuel returned to the tank. Margin is GHS ${money(r.dealer_margin_per_litre)} a litre.`, [
       ['Date', 'date', 'date'], ...nozzles.map(n => [n.replace('_', ' '), d => d.nozzles[n] ?? 0, 'litres']),
-      ['Total litres', 'litres', 'litres'], ['Returned', 'rtt', 'litres'], ['Sales GHS', 'revenue', 'money'],
+      ['Total litres', 'litres', 'litres'], ['Returned', 'rtt', 'litres'], ['Sales GHS', 'revenue', 'money'], ['Margin GHS', 'earnings', 'money'],
     ], days, {
       rows: [...r.section1_fuel_sales].sort((a, b) => a.reading_date.localeCompare(b.reading_date) || `${a.pump_id}${a.fuel_type}`.localeCompare(`${b.pump_id}${b.fuel_type}`)),
       columns: [['Date', 'reading_date'], ['Pump', 'pump_id'], ['Fuel', 'fuel_type'], ['Opening meter', 'opening_meter'], ['Closing meter', 'closing_meter'], ['Litres', 'litres_sold'], ['Returned to tank', 'rtt_litres'], ['Amount GHS', 'amount_ghs']],
     }),
-    table('margin', 'Margin', `Litres times GHS ${money(r.dealer_margin_per_litre)}.`, [
-      ['Date', 'date', 'date'], ['Super', 'sxp', 'litres'], ['Diesel', 'dxp', 'litres'], ['Total litres', 'litres', 'litres'], ['Dealer margin GHS', 'earnings', 'money'],
-    ], days),
     table('sales', 'Sales book', 'Money taken each day, in GHS, by the way it was paid.', [
       ['Date', 'entry_date', 'date'], ['Cash', 'physical_cash_ghs', 'money'], ['MoMo', 'momo_ghs', 'money'], ['GoCard', 'gocard_ghs', 'money'], ['Coupons', 'coupons_ghs', 'money'],
       ['Credit', 'merka_wood_ghs', 'money'], ['Genset', 'genset_ghs', 'money'], ['Lubricant', 'lubricant_ghs', 'money'], ['Total', 'total_sales_ghs', 'money'],

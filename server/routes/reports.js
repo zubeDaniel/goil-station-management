@@ -149,7 +149,7 @@ function computeFlags({ current, previousSection5, comparison = null, salesBookC
   if (litresChange !== null && Math.abs(litresChange) >= FLAG_THRESHOLDS.volumeSwingPct * 100) {
     flags.push({
       severity: litresChange > 0 ? 'positive' : 'warning',
-      message: `Litres dispensed${basis} ${litresChange > 0 ? 'up' : 'down'} ${Math.abs(litresChange).toFixed(1)}% vs last month`,
+      message: `Litres sold${basis} went ${litresChange > 0 ? 'up' : 'down'} ${Math.abs(litresChange).toFixed(1)}% on last month`,
     });
   }
 
@@ -160,7 +160,7 @@ function computeFlags({ current, previousSection5, comparison = null, salesBookC
     if (!salesBookComparable) {
       flags.push({
         severity: 'notice',
-        message: `Sales Book revenue is not compared with last month: ${salesBookGap || 'the two months do not record the same channels (one has no cash entries)'}, so the totals are not like-for-like. Compare litres instead.`,
+        message: `Total sales are not compared with last month: ${salesBookGap || 'one of the two months has no cash entries'}. Compare litres instead.`,
       });
     } else {
       const change = comparison && comparison.available ? comparison.metrics.total_revenue?.change_pct : null;
@@ -168,7 +168,7 @@ function computeFlags({ current, previousSection5, comparison = null, salesBookC
       if (Math.abs(delta) >= FLAG_THRESHOLDS.revenueSwingPct) {
         flags.push({
           severity: delta > 0 ? 'positive' : 'warning',
-          message: `Sales Book revenue${basis} ${delta > 0 ? 'up' : 'down'} ${Math.abs(delta * 100).toFixed(1)}% vs last month`,
+          message: `Total sales${basis} went ${delta > 0 ? 'up' : 'down'} ${Math.abs(delta * 100).toFixed(1)}% on last month`,
         });
       }
     }
@@ -182,7 +182,7 @@ function computeFlags({ current, previousSection5, comparison = null, salesBookC
     const wv = parseFloat(worst.actual_variance);
     flags.push({
       severity: 'warning',
-      message: `Tank variance exceeded ±${FLAG_THRESHOLDS.tankVarianceLitres} L on ${varianceDays.length} day${varianceDays.length > 1 ? 's' : ''} this month (worst: ${worst.stock_date}, ${wv > 0 ? '+' : ''}${wv.toFixed(2)} L, ${worst.tank_id})`,
+      message: `The dip and the meters were more than ${FLAG_THRESHOLDS.tankVarianceLitres} L apart on ${varianceDays.length} day${varianceDays.length > 1 ? 's' : ''}. The worst was ${worst.tank_id === 'TANK_A' ? 'Tank A' : 'Tank B'} on ${worst.stock_date}, ${nf(Math.abs(wv), 0)} L ${wv < 0 ? 'short' : 'over'}.`,
     });
   }
 
@@ -197,7 +197,7 @@ function computeFlags({ current, previousSection5, comparison = null, salesBookC
       if (pct >= FLAG_THRESHOLDS.creditorExposurePct) {
         flags.push({
           severity: pct >= 1 ? 'critical' : 'warning',
-          message: `${c.name} balance at ${(pct * 100).toFixed(0)}% of credit limit (GHS ${balance.toFixed(2)} of GHS ${limit.toFixed(2)})`,
+          message: `${c.name} has used ${(pct * 100).toFixed(0)}% of the credit limit (GHS ${nf(balance)} of GHS ${nf(limit)}).`,
         });
       }
     }
@@ -586,11 +586,11 @@ function computeHeadlines({ meter, volumeAverages, trend, month }) {
   if (live.length > 0) {
     const best = live.reduce((a, b) => (b.revenue > a.revenue ? b : a));
     const worst = live.reduce((a, b) => (b.revenue < a.revenue ? b : a));
-    out.push({ key: 'best_day', tone: 'positive', text: `Best day by revenue: ${best.date} - GHS ${nf(best.revenue)} (${nf(best.litres)} L).` });
+    out.push({ key: 'best_day', tone: 'positive', text: `Best day for sales: ${best.date}, GHS ${nf(best.revenue, 0)} from ${nf(best.litres, 0)} L.` });
     out.push({
       key: 'worst_day', tone: 'neutral',
-      text: `Weakest day by revenue: ${worst.date} - GHS ${nf(worst.revenue)} (${nf(worst.litres)} L).` +
-        (zeroDays > 0 ? ` ${zeroDays} reported day(s) with zero sales on every nozzle are excluded from this comparison.` : ''),
+      text: `Slowest day for sales: ${worst.date}, GHS ${nf(worst.revenue, 0)} from ${nf(worst.litres, 0)} L.` +
+        (zeroDays > 0 ? ` ${zeroDays} day(s) with nothing sold are left out.` : ''),
     });
   }
 
@@ -604,7 +604,7 @@ function computeHeadlines({ meter, volumeAverages, trend, month }) {
   });
   const pumpList = Array.from(pumps, ([pump_id, v]) => ({ pump_id, ...v })).sort((a, b) => b.litres - a.litres);
   const totalLitres = pumpList.reduce((s, p) => s + p.litres, 0);
-  const pumpLabel = (p) => `${p.pump_id} (${nf(p.litres)} L, ${nf(pct(p.litres, totalLitres) || 0, 1)}% of volume${p.fuels.size === 1 ? `; ${Array.from(p.fuels)[0]} only` : ''})`;
+  const pumpLabel = (p) => `${p.pump_id} sold ${nf(p.litres, 0)} L, ${nf(pct(p.litres, totalLitres) || 0, 0)}% of all fuel${p.fuels.size === 1 ? ` (${Array.from(p.fuels)[0] === 'SXP' ? 'Super' : 'Diesel'} only)` : ''}`;
   if (pumpList.length >= 2) {
     out.push({ key: 'busiest_pump', tone: 'neutral', text: `Busiest pump: ${pumpLabel(pumpList[0])}.` });
     out.push({ key: 'quietest_pump', tone: 'neutral', text: `Quietest pump: ${pumpLabel(pumpList[pumpList.length - 1])}.` });
@@ -622,11 +622,11 @@ function computeHeadlines({ meter, volumeAverages, trend, month }) {
     } else {
       const avgPrior = prior.reduce((s, t) => s + perDay(t), 0) / prior.length;
       const delta = avgPrior > 0 ? (perDay(cur) - avgPrior) / avgPrior : 0;
-      const verdict = delta >= VOLUME_TREND_BAND ? 'growing' : delta <= -VOLUME_TREND_BAND ? 'declining' : 'coasting';
+      const verdict = delta >= VOLUME_TREND_BAND ? 'growing' : delta <= -VOLUME_TREND_BAND ? 'declining' : 'about the same';
       out.push({
         key: 'volume_vs_trailing',
         tone: verdict === 'growing' ? 'positive' : verdict === 'declining' ? 'warning' : 'neutral',
-        text: `Volume trend: ${nf(perDay(cur))} L per reported day this month vs ${nf(avgPrior)} L over the previous ${prior.length} month(s) on record (${signedNf(delta * 100, 1)}%) - ${verdict}.`,
+        text: `Against earlier months: ${nf(perDay(cur), 0)} L a day, compared with ${nf(avgPrior, 0)} L a day ${prior.length === 1 ? 'the month before' : `over the ${prior.length} months before`}. ${verdict === 'about the same' ? 'About the same' : `${delta > 0 ? 'Up' : 'Down'} ${nf(Math.abs(delta) * 100, 1)}%`}.`,
       });
     }
   }
@@ -647,7 +647,7 @@ function computeHeadlines({ meter, volumeAverages, trend, month }) {
     out.push({
       key: 'weekly_pace',
       tone: verdict === 'accelerating' ? 'positive' : verdict === 'slowing' ? 'warning' : 'neutral',
-      text: `Weekly pace: daily volume went from ${nf(ys[0])} L (W${usable[0].week}) to ${nf(ys[n - 1])} L (W${usable[n - 1].week}) across the month - ${verdict}.`,
+      text: `Through the month: ${nf(ys[0], 0)} L a day in week ${usable[0].week} and ${nf(ys[n - 1], 0)} L a day in week ${usable[n - 1].week}. Sales were ${verdict === 'accelerating' ? 'picking up' : verdict === 'slowing' ? 'slowing down' : 'steady'}.`,
     });
   } else {
     out.push({ key: 'weekly_pace', tone: 'neutral', text: `Weekly pace: fewer than 3 week buckets have ${MIN_DAYS_FOR_WEEK_TREND}+ reported days, too little to judge a direction.` });
@@ -951,58 +951,58 @@ function buildExtraFlags({ variance, creditorExposure, banking, meterChecks, isC
     const first = meterChecks.implausible_rows[0];
     flags.push({
       severity: 'critical',
-      message: `Meter data: ${meterChecks.implausible_rows.length} implausible reading(s) (first: ${first.pump_id} ${first.fuel_type} on ${first.date}, ${nf(first.litres)} L). Totals include them as recorded - see Checks.`,
+      message: `${meterChecks.implausible_rows.length} meter reading(s) cannot be right, starting with ${first.pump_id} ${first.fuel_type} on ${first.date} (${nf(first.litres)} L). The totals still include them, see Checks.`,
     });
   }
   if (meterChecks.continuity_breaks.length > 0) {
     const first = meterChecks.continuity_breaks[0];
     flags.push({
       severity: 'warning',
-      message: `Meter continuity: ${meterChecks.continuity_breaks.length} break(s) where an opening reading differs from the prior closing (first: ${first.pump_id} ${first.fuel_type} on ${first.date}, jump ${signedNf(first.jump)}). A replaced meter would show here - see Checks.`,
+      message: `${meterChecks.continuity_breaks.length} time(s) an opening reading did not match the closing before it, starting with ${first.pump_id} ${first.fuel_type} on ${first.date}. A replaced meter also shows here, see Checks.`,
     });
   }
   if (variance && variance.available && variance.needs_review) {
-    flags.push({ severity: 'warning', message: `Unexplained tank variance after RTT: ${signedNf(variance.combined.unexplained)} L this month (above tolerance) - see Stock.` });
+    flags.push({ severity: 'warning', message: `${nf(Math.abs(variance.combined.unexplained), 0)} L of fuel is ${variance.combined.unexplained < 0 ? 'missing' : 'extra'} with no explanation, more than is normal for a month like this, see Stock.` });
   }
   (creditorExposure.creditors || []).forEach(c => {
     if (c.direction === 'growing') {
-      flags.push({ severity: 'warning', message: `${c.name} balance grew by GHS ${d(c.net_change)} this month (credit sales GHS ${d(c.credit_sales)}, payments GHS ${d(c.payments)}).` });
+      flags.push({ severity: 'warning', message: `${c.name} owes GHS ${d(c.net_change)} more than when the month began. ${c.payments > 0 ? `They took GHS ${d(c.credit_sales)} on credit and paid GHS ${d(c.payments)}` : 'They paid nothing this month'}.` });
     }
     // The current month's limit check already comes from computeFlags;
     // for a past month this is the only place it is raised.
     if (!isCurrentMonth && c.utilisation_pct !== null && c.utilisation_pct >= FLAG_THRESHOLDS.creditorExposurePct * 100) {
-      flags.push({ severity: 'warning', message: `${c.name} was at about ${nf(c.utilisation_pct, 0)}% of its credit limit at month end (estimated balance GHS ${d(c.closing_balance)}).` });
+      flags.push({ severity: 'warning', message: `${c.name} had used about ${nf(c.utilisation_pct, 0)}% of the credit limit by the end of the month (about GHS ${d(c.closing_balance)}).` });
     }
   });
   if (Math.abs(creditorExposure.credit_source_gap) > 1) {
     const gd = creditorExposure.credit_source_gap_days || [];
     const where = gd.length > 0
-      ? ` The gap comes from ${gd.length === 1 ? 'this date' : 'these dates'}: ${gd.slice(0, 4).map(g => `${g.date} (${signedNf(g.gap)})`).join(', ')}${gd.length > 4 ? ` (+${gd.length - 4} more)` : ''}.`
+      ? ` Check ${gd.length === 1 ? 'this date' : 'these dates'}: ${gd.slice(0, 4).map(g => `${g.date} (${signedNf(g.gap)})`).join(', ')}${gd.length > 4 ? ` (+${gd.length - 4} more)` : ''}.`
       : '';
-    flags.push({ severity: 'warning', message: `Sales Book credit column (GHS ${d(creditorExposure.sales_book_merka)}) differs from recorded credit sales (GHS ${d(creditorExposure.total_credit_sales)}) by GHS ${d(Math.abs(creditorExposure.credit_source_gap))} - one was keyed wrong.${where} See Credit.` });
+    flags.push({ severity: 'warning', message: `The sales book has GHS ${d(creditorExposure.sales_book_merka)} on credit but the credit sales add up to GHS ${d(creditorExposure.total_credit_sales)}. One was typed wrong.${where} See Credit.` });
   }
   (creditorExposure.creditors || []).forEach(c => {
     if (c.limit_missing) {
-      flags.push({ severity: 'warning', message: `${c.name} owes an estimated GHS ${d(c.closing_balance)} but has no credit limit set, so the credit-limit warning cannot fire. Set a limit on the Creditors screen.` });
+      flags.push({ severity: 'warning', message: `${c.name} owes about GHS ${d(c.closing_balance)} and has no credit limit. Set one on the Creditors page so there is a warning in time.` });
     }
     if (c.balance_frozen && c.frozen_drift !== null && Math.abs(c.frozen_drift) > 1) {
-      flags.push({ severity: 'notice', message: `${c.name}: the month-end balance shown (GHS ${d(c.closing_balance)}) was frozen when this month was first reported; today's records rebuild it as GHS ${d(c.live_closing_balance)} (${signedNf(c.frozen_drift)}). A later correction or overpayment moved it.` });
+      flags.push({ severity: 'notice', message: `${c.name} is shown owing GHS ${d(c.closing_balance)}, the balance saved when this month was first reported. Today's records make it GHS ${d(c.live_closing_balance)}, because of a later correction or overpayment.` });
     }
   });
   if (hasMeterData && expensesTotal === 0) {
-    flags.push({ severity: 'warning', message: 'No expenses are recorded for this month, so "Net Dealer Profit" below is dealer margin BEFORE expenses, not profit. Log wages, power and other costs to see the real figure.' });
+    flags.push({ severity: 'warning', message: 'No expenses are entered for this month, so the margin shown is before expenses. Enter wages, power and other costs to see what is really left.' });
   }
   if (marginNote) flags.push({ severity: 'notice', message: marginNote });
   if (banking && banking.available && banking.flagged_windows.length > 0) {
     const w = banking.flagged_windows[0];
-    flags.push({ severity: 'warning', message: `Banking lagged sales: gap above one day of sales from ${w.from} to ${w.to} (peak GHS ${d(w.peak_gap_ghs)}) - see Money.` });
+    flags.push({ severity: 'warning', message: `Banking ran behind sales from ${w.from} to ${w.to}, by GHS ${d(w.peak_gap_ghs)} at the most, see Money.` });
   }
   (meterChecks.fuel_zero_days || []).forEach(f => {
-    flags.push({ severity: 'warning', message: `No ${f.fuel_type} sales on any nozzle on ${f.dates.length} day(s) while the station traded - check whether ${f.tank || 'the tank'} ran out. See Checks.` });
+    flags.push({ severity: 'warning', message: `No ${f.fuel_type === 'SXP' ? 'Super' : 'Diesel'} was sold on ${f.dates.length} day(s) while the station was open. Check whether ${f.tank || 'the tank'} ran out, see Checks.` });
   });
   const zeros = meterChecks.zero_nozzles.filter(n => n.zero_dates.length > 0);
   if (zeros.length > 0) {
-    flags.push({ severity: 'warning', message: `${zeros.length} nozzle(s) had no net sales on days the station traded (${zeros.map(n => `${n.pump_id} ${n.fuel_type}`).join(', ')}) - see Checks.` });
+    flags.push({ severity: 'warning', message: `${zeros.length} nozzle(s) sold nothing on some days the station was open (${zeros.map(n => `${n.pump_id} ${n.fuel_type}`).join(', ')}), see Checks.` });
   }
   return flags;
 }
@@ -1064,7 +1064,7 @@ function buildEnhancements({ month, current, trend, creditors, payments, payment
   const cleanAverages = excluded > 0 ? computeVolumeAverages(cleanNet, month) : computeVolumeAverages(netMeter, month);
   const headlines = computeHeadlines({ meter: cleanNet, volumeAverages: cleanAverages, trend, month });
   if (excluded > 0) {
-    headlines.unshift({ key: 'excluded_rows', tone: 'warning', text: `${excluded} implausible meter reading(s) were left out of the callouts below (see Checks). Report totals still include them as recorded.` });
+    headlines.unshift({ key: 'excluded_rows', tone: 'warning', text: `Left out of these highlights: ${excluded} meter reading(s) that cannot be right, see Checks. The totals still include them.` });
   }
 
   return {

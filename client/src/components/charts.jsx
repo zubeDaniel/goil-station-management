@@ -145,7 +145,7 @@ export function OverUnder({ points, unit = 'L', tolerance = 0, height = 170, lab
             const cx = LEFT + step * (i + 0.5), h = Math.max(Math.abs(p.value) * k, p.value ? 1 : 0)
             return (
               <g key={p.date}>
-                <rect x={cx - bw / 2} y={p.value > 0 ? mid - h : mid} width={bw} height={h} fill={Math.abs(p.value) <= tolerance ? '#8C96A1' : p.value > 0 ? 'var(--green)' : 'var(--red)'} />
+                <rect x={cx - bw / 2} y={p.value > 0 ? mid - h : mid} width={bw} height={h} fill={Math.abs(p.value) <= tolerance ? '#818B93' : p.value < 0 ? 'var(--red)' : tolerance ? 'var(--amber)' : 'var(--green)'} />
                 {i % every === 0 && <text x={cx} y={height - 6} textAnchor="middle">{dayMonth(p.date)}</text>}
                 <rect className="hit" x={cx - step / 2} y={top} width={step} height={height - top - bottom}
                   onPointerEnter={() => setTip({ x: cx, y: mid - Math.max(p.value, 0) * k, title: dayShort(p.date), rows: [[p.value < 0 ? 'Short by' : 'Over by', `${money(Math.abs(p.value))} ${unit}`]] })} />
@@ -178,7 +178,7 @@ export function Columns({ rows, height = 200, unit = 'L', stacked = false, label
                 {stacked ? (<>
                   {r.sxp > 0 && <rect x={cx - bw / 2} y={y(r.sxp)} width={bw} height={y(0) - y(r.sxp)} fill={COLOR.sxp} />}
                   {r.dxp > 0 && <path d={capped(cx - bw / 2, y(v), bw, Math.max(y(r.sxp) - y(v) - 2, 1))} fill={COLOR.dxp} />}
-                </>) : v > 0 && <path d={capped(cx - bw / 2, y(v), bw, y(0) - y(v))} fill={v === best ? 'var(--orange)' : 'var(--chart-rest, #8C96A1)'} />}
+                </>) : v > 0 && <path d={capped(cx - bw / 2, y(v), bw, y(0) - y(v))} fill={v === best ? 'var(--orange)' : 'var(--chart-rest, #818B93)'} />}
                 {v > 0 && step > 38 && <text className="strong" x={cx} y={y(v) - 6} textAnchor="middle">{compact(v)}</text>}
                 <text x={cx} y={height - 6} textAnchor="middle">{step < 54 ? r.label.slice(0, 3) : r.label}</text>
                 <rect className="hit" x={cx - step / 2} y={top} width={step} height={height - top - bottom}
