@@ -29,7 +29,7 @@ const NAV = [
     { path: '/shifts', label: 'Shifts', icon: CalendarCheck, roles: ALL, words: 'attendants rota' },
   ] },
   { title: 'Looking back', items: [
-    { path: '/reports', label: 'Reports', icon: ChartBar, roles: STAFF, words: 'monthly pdf profit' },
+    { path: '/reports', label: 'Reports', icon: ChartBar, roles: STAFF, words: 'monthly annual year pdf profit' },
     { path: '/compliance', label: 'Certificates', icon: Certificate, roles: STAFF, words: 'compliance licence expiry' },
     { path: '/audit', label: 'Change history', icon: ClockCounterClockwise, roles: ['admin'], words: 'audit log who changed' },
   ] },
@@ -165,7 +165,7 @@ export default function Layout() {
           <div key={g.title}>
             <h2>{g.title}</h2>
             {g.items.map(({ path, label, icon: Icon }) => (
-              <NavLink key={path} to={path} end><Icon size={19} aria-hidden="true" />{label}</NavLink>
+              <NavLink key={path} to={path} end>{({ isActive }) => <><Icon size={19} weight={isActive ? 'fill' : 'regular'} aria-hidden="true" />{label}</>}</NavLink>
             ))}
           </div>
         ))}
@@ -176,7 +176,7 @@ export default function Layout() {
       <nav className={`tabbar ${short ? 'is-short' : ''}`} aria-label="Main screens">
         <span className="marker" ref={tabMark} aria-hidden="true" />
         {(short ? items : tabs).map(({ path, label, icon: Icon }) => (
-          <NavLink key={path} to={path} end><Icon size={22} aria-hidden="true" />{label}</NavLink>
+          <NavLink key={path} to={path} end>{({ isActive }) => <><Icon size={22} weight={isActive ? 'fill' : 'regular'} aria-hidden="true" />{label}</>}</NavLink>
         ))}
         {!short && <button onClick={() => setOpen('goto')}><DotsThree size={22} weight="bold" aria-hidden="true" />More</button>}
       </nav>

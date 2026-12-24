@@ -4,7 +4,7 @@
 // server does not send yet are treated as empty, and the part that needs them is left out.
 import { addDays, dayMonth, dayShort, monthName, monthRange } from './dates'
 import { ghs, litres, money, num, percent, signed, sum, TANK } from './format'
-import { checks, daySlots, DIP_TOLERANCE, FUEL, netLabel, SALES_TOLERANCE, weeks } from './report'
+import { behind, checks, daySlots, DIP_TOLERANCE, FUEL, netLabel, SALES_TOLERANCE, spanOf, weeks } from './report'
 import { isWeekend } from './scale'
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -14,10 +14,10 @@ const highest = (rows, key) => rows.reduce((a, b) => (a && a[key] >= b[key] ? a 
 const tradingDays = (r) => r.insights.daily.filter(d => d.litres > 0)
 const millions = (v) => (Math.abs(v) >= 1e6 ? `GHS ${(v / 1e6).toFixed(2)}M` : ghs(v, 0))
 
-// Each part's colour and its wash, the same on the page (report.css) and in the PDF.
+// Each part's colour and its wash, used by report.css.
 export const PART_COLOR = {
-  summary: ['#1C1C1E', '#EDEEF0'], fuel: ['#C84F12', '#FDF0E7'], stock: ['#1F5FA8', '#E9F0FA'], credit: ['#8A4B08', '#FCF1DC'],
-  money: ['#1A6B3A', '#E6F3EB'], checks: ['#1C1C1E', '#EDEEF0'], daily: ['#1C1C1E', '#EDEEF0'],
+  summary: ['#4C463B', '#F3EEE1'], fuel: ['#C9540F', '#FFF0E2'], stock: ['#1C4F8C', '#E4EDF8'], credit: ['#7A4300', '#FCEBCB'],
+  money: ['#2B5E35', '#E3F0E1'], checks: ['#4C463B', '#F3EEE1'], daily: ['#4C463B', '#F3EEE1'],
 }
 
 // ── What each part comes down to ───────────────────────────────
@@ -35,6 +35,8 @@ export function takeaway(r, part) {
   if (part === 'fuel') {
     const best = highest(tradingDays(r), 'litres')
     if (!best) return 'No fuel sales were recorded.'
+    const n = tradingDays(r).length
+    if (n < 3) return `Only ${plural(n, 'day')} ${n === 1 ? 'is' : 'are'} entered, too few to say which sells best.`
     const top = i.weekday.enough && highest(i.weekday.rows, 'avg_litres')
     return `${dayMonth(best.date)} was the best day, with ${litres(best.litres)}.${top ? ` ${top.weekday}s are the busiest.` : ''}`
   }
@@ -58,7 +60,7 @@ export function takeaway(r, part) {
   }
   if (part === 'checks') {
     const all = checks(r), bad = all.filter(x => x.tone === 'bad' || x.tone === 'warn').length
-    return bad ? `${bad} of ${plural(all.length, 'check')} on the meters and the sales book ${bad === 1 ? 'needs' : 'need'} a look.` : all.length ? 'Every check on the meters and the sales book passed.' : 'There is nothing to check yet.'
+    return bad ? `${bad} of ${plural(all.length, 'check')} on the meters and the sales book ${bad === 1 ? 'needs' : 'need'} a look.` : all.length ? `Every check on the meters and the sales book passed${behind(r) ? ', on the days that are entered' : ''}.` : 'There is nothing to check yet.'
   }
   return 'Every entry behind this report, day by day.'
 }
@@ -146,7 +148,7 @@ export function compareRows(r) {
     // Early in a month the big monthly bills are not in yet, so fewer expenses is no good news.
     ['total_expenses', 'Expenses', G, r.is_current_month ? null : -1],
     ['total_banked', 'Banked', G, 1], ['total_credit', 'Credit sales', G, null],
-  ].filter(([k]) => c.metrics[k]).map(([k, label, show, good]) => {
+  ].filter(([k]) => c.metrics[k] && (k !== 'total_expenses' || c.metrics[k].now || c.metrics[k].before)).map(([k, label, show, good]) => {
     const m = c.metrics[k], p = m.change_pct
     return { key: k, label, now: show(m.now), before: show(m.before), difference: `${m.now - m.before >= 0 ? '+' : '−'}${show(Math.abs(m.now - m.before))}`, change: p, tone: p === null || good === null || Math.abs(p) < 0.05 ? '' : p * good > 0 ? 'is-up' : 'is-down' }
   })
@@ -261,12 +263,14 @@ export function tankFacts(r) {
   return r.insights.tanks.filter(t => t.levels.length).map(t => {
     const key = t.fuel_type.toLowerCase(), days = tradingDays(r).filter(d => d[key] > 0)
     const perDay = days.length ? sum(days, key) / days.length : 0, closing = t.levels.at(-1).level, cap = num(t.capacity) || 1
+    // With days of entries missing, the last dip no longer says what is in the tank.
+    const dipped = t.levels.at(-1).date, stale = !!behind(r)
     const off = t.levels.filter(l => Math.abs(l.variance) > DIP_TOLERANCE), worst = t.levels.reduce((a, b) => (Math.abs(b.variance) > Math.abs(a.variance) ? b : a))
     return {
-      ...t, name: FUEL[t.fuel_type], closing, fill: Math.min(closing / cap, 1), low: Math.min(num(t.lowest.level) / cap, 1), perDay, cover: perDay > 0 ? closing / perDay : null,
+      ...t, name: FUEL[t.fuel_type], dipped, stale, closing, fill: Math.min(closing / cap, 1), low: Math.min(num(t.lowest.level) / cap, 1), perDay, cover: perDay > 0 ? closing / perDay : null,
       rows: [
-        ['Last dip', litres(closing), `${percent((closing / cap) * 100, 0)} of ${litres(cap)}`],
-        ['Enough for', perDay > 0 ? `${money(closing / perDay, 1)} days` : 'n/a', `at ${litres(perDay)} a day`],
+        ['Last dip', litres(closing), `${percent((closing / cap) * 100, 0)} of ${litres(cap)}${stale ? `, at the end of ${dayMonth(dipped)}` : ''}`],
+        ['Enough for', perDay > 0 ? `${money(closing / perDay, 1)} days` : 'n/a', `at ${litres(perDay)} a day${stale ? `, counted from ${dayMonth(dipped)}` : ''}`],
         ['Lowest', litres(t.lowest.level), dayMonth(t.lowest.date)],
         ['Deliveries', String(t.deliveries), t.deliveries ? `${litres(t.delivered_litres / t.deliveries)} each on average` : 'none this month'],
         ['Short on delivery', litres(t.shortage_litres, 2), t.waybill_litres > 0 ? `${percent((t.shortage_litres / t.waybill_litres) * 100, 2)} of the waybills` : ''],
@@ -291,7 +295,7 @@ const otherIncome = (r) => sum(r.insights.channels.filter(c => c.key === 'lubric
 
 // Both months as an average trading day when one of them is missing days.
 const changeFrom = (r, now, before) => {
-  if (before === null) return { text: 'n/a', by: 0 }
+  if (before === null || r.comparison?.too_early) return { text: 'n/a', by: 0 }
   if (!before) return { text: 'new', by: 0 }
   const c = r.comparison, scale = c?.basis === 'per_day' ? c.previous_days / c.current_days : 1
   const p = ((now * scale) / before - 1) * 100
@@ -345,7 +349,8 @@ export const expenseNote = (r) => {
 // ── Checks ─────────────────────────────────────────────────────
 // Which books were filled in on which day. Banking is left out: not every day has a deposit.
 export function recordGrid(r) {
-  const dates = daySlots(r)
+  const dates = daySlots(r), late = behind(r)
+  if (late) { if (dates.at(-1) === late.from) dates.pop(); for (let d = late.from; d <= late.to; d = addDays(d, 1)) dates.push(d) }
   const row = (label, rows, key, want = 1) => {
     const n = {}
     rows.forEach(x => { n[x[key]] = (n[x[key]] || 0) + 1 })
@@ -362,11 +367,15 @@ export function recordGrid(r) {
 export const recordNote = (r) => {
   const { rows, dates } = recordGrid(r), short = rows.filter(x => x.missing.length)
   if (!dates.length) return ''
+  const late = behind(r)
+  if (late && short.length === 3 && short.every(x => x.missing.length === late.count)) return `Nothing is entered for ${spanOf(late.from, late.to)}, ${plural(late.count, 'day')}.`
   if (!short.length) return `All three books were filled in on all ${dates.length} days.`
   return short.map(x => `${x.label}: ${plural(x.missing.length, 'day')} not complete${x.missing.length <= 6 ? ` (${x.missing.map(dayMonth).join(', ')})` : ''}.`).join(' ')
 }
 
 export const salesNet = (r) => {
   const all = r.section2_sales_book.map(s => num(s.variance_ghs)), over = all.filter(v => v > SALES_TOLERANCE), short = all.filter(v => v < -SALES_TOLERANCE)
-  return `Over on ${plural(over.length, 'day')} by ${ghs(sum(over, v => v))}, short on ${plural(short.length, 'day')} by ${ghs(Math.abs(sum(short, v => v)))}.`
+  if (!over.length && !short.length) return ''
+  const parts = [over.length && `over on ${plural(over.length, 'day')} by ${ghs(sum(over, v => v))}`, short.length && `short on ${plural(short.length, 'day')} by ${ghs(Math.abs(sum(short, v => v)))}`].filter(Boolean).join(', ')
+  return `${parts[0].toUpperCase()}${parts.slice(1)}.`
 }

@@ -1,24 +1,24 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CheckCircle, Info, Warning, WarningOctagon } from '@phosphor-icons/react'
+import { CheckCircle, Info, Warning } from '@phosphor-icons/react'
 import { dayMonth, dayShort, dayYear, monthName, monthShort } from '../lib/dates'
 import { downloadCsv, ghs, litres, money, num, percent, signed, sum } from '../lib/format'
 import * as R from '../lib/report'
 import * as D from '../lib/reportDetail'
 import { CsvButton, Empty, FuelTag, Sheet, Tag, Variance } from './ui'
 import { Bars, Columns, DayBars, Fall, FuelBars, Lines, MonthCalendar, OverUnder, RecordGrid, Skyline, TankGauge } from './charts'
+import { TONE_ICON } from '../lib/tones'
 import Rolling from './Rolling'
 import { useDirection } from '../lib/motion'
 
 // The parts of the monthly report. Every figure and sentence comes from lib/report.js and
 // lib/reportDetail.js, which the PDF reads too.
-const ICON = { bad: WarningOctagon, warn: Warning, info: Info, good: CheckCircle }
 const fuelColor = (fuel) => (fuel === 'SXP' ? 'var(--sxp)' : 'var(--dxp)')
 
 const Notes = ({ items, empty, linkTo }) => (
   <ul className="attention">
     {items.map((n, i) => {
-      const Icon = ICON[n.tone]
+      const Icon = TONE_ICON[n.tone]
       return (
         <li key={i}><Icon size={21} weight="fill" className={n.tone} aria-hidden="true" />
           <div>
@@ -32,8 +32,8 @@ const Notes = ({ items, empty, linkTo }) => (
   </ul>
 )
 
-const N = ({ children, ...rest }) => <td className="n" {...rest}>{children}</td>
-const Lean = ({ value, tone, most }) => (value === null ? null : <span className="lean" aria-hidden="true"><i className={tone} style={{ [value >= 0 ? 'left' : 'right']: '50%', width: `${Math.max((Math.abs(value) / most) * 50, 1.5)}%` }} /></span>)
+export const N = ({ children, ...rest }) => <td className="n" {...rest}>{children}</td>
+export const Lean = ({ value, tone, most }) => (value === null ? null : <span className="lean" aria-hidden="true"><i className={tone} style={{ [value >= 0 ? 'left' : 'right']: '50%', width: `${Math.max((Math.abs(value) / most) * 50, 1.5)}%` }} /></span>)
 // `down` marks figures where less is better; without it a change is neither good nor bad.
 const Change = ({ change: c, down }) => <td className="n"><span className={`change ${!down || !c.by ? '' : c.by > 0 ? 'is-down' : 'is-up'}`}>{c.text}</span></td>
 
@@ -73,7 +73,7 @@ function Summary({ r, linkTo }) {
     <div className="cols">
       <Sheet title="The month at a glance" note="Litres sold each day. Point at a day for its sales and margin.">
         <MonthCalendar weeks={D.calendar(r)} headings={D.WEEK} />
-        <p className="cal-key"><span>Quietest</span>{['#FDE9DC', '#F9C9A8', '#F2A270', '#E97D3A', '#A9400C'].map(c => <i key={c} style={{ background: c }} />)}<span>Busiest</span></p>
+        <p className="cal-key"><span>Quietest</span>{['#FFF1E3', '#FFDDBD', '#FFC08A', '#F99C52', '#E8742A'].map(c => <i key={c} style={{ background: c }} />)}<span>Busiest</span></p>
       </Sheet>
       <Sheet title="Where the margin went" note="In GHS. The dealer earns a fixed amount on each litre, then pays the expenses.">
         <Fall steps={D.marginFall(r)} />

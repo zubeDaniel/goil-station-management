@@ -30,7 +30,7 @@
 .nav a svg { transition: color .2s, transform .35s var(--out); }
 .nav a:hover svg { transform: translateX(2px); }
 .nav a.active { background: none; box-shadow: none; }
-.nav .marker { border-radius: var(--r); background: var(--sheet); box-shadow: inset 4px 0 0 var(--orange); transition: transform .42s var(--glide); }
+.nav .marker { border-radius: 12px; background: var(--sheet); transition: transform .42s var(--glide); }
 .tabbar { position: relative; }
 .tabbar .marker { border-top: 3px solid var(--orange); transition: transform .38s var(--glide); }
 .tabbar a svg { transition: transform .35s var(--out); }
@@ -43,7 +43,7 @@
 
 /* ── Figures that turn like a pump ───────────────────────── */
 .roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.pump .window output .roll, .pump .window output .roll span, .price-board b .roll, .price-board b .roll span { color: inherit; }
+.price-board b .roll, .price-board b .roll span { color: inherit; }
 .wheel { position: relative; display: inline-block; overflow: hidden; vertical-align: bottom; line-height: inherit; }
 .wheel i { visibility: hidden; font-style: normal; }
 .wheel b { position: absolute; left: 0; top: 0; font: inherit; font-variation-settings: inherit; white-space: pre; transform: translateY(calc(var(--d) * -10%)); transition: transform calc(.7s + var(--n) * .11s) var(--out); }
@@ -99,7 +99,7 @@
 @keyframes undim { to { background: transparent; } }
 .modal[open] .modal-box { animation: lift .3s var(--out) backwards; }
 .modal[open]::backdrop { animation: dim .22s ease-out backwards; }
-.modal.is-parting { position: fixed; inset: 0; width: auto; max-width: none; max-height: none; margin: 0; z-index: 90; pointer-events: none; background: rgb(20 22 25 / .55); animation: undim .19s ease-in forwards; }
+.modal.is-parting { position: fixed; inset: 0; width: auto; max-width: none; max-height: none; margin: 0; z-index: 90; pointer-events: none; background: rgb(29 26 22 / .5); animation: undim .19s ease-in forwards; }
 .modal.is-parting .modal-box { animation: sink .19s ease-in forwards; }
 @keyframes unfold { from { opacity: 0; transform: translateY(-6px) scale(.96); } }
 .canopy .menu button b { margin-left: auto; font-weight: 600; color: var(--ink-3); }
@@ -119,7 +119,7 @@
 /* Saving pours along the button until the server answers, like signing in does. */
 .savebar .btn-primary { position: relative; overflow: hidden; isolation: isolate; }
 .savebar .btn-primary.is-busy { opacity: 1; cursor: wait; }
-.savebar .btn-primary.is-busy::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--canopy-deep); transform-origin: left; animation: pour 3s cubic-bezier(.1, .7, .2, 1) forwards; }
+.savebar .btn-primary.is-busy::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #F9B27A; transform-origin: left; animation: pour 3s cubic-bezier(.1, .7, .2, 1) forwards; }
 .savebar dd { transition: color .25s; }
 /* How much of the meters' total is accounted for, filling as amounts are typed. */
 .savebar .so-far { position: absolute; inset: 0 0 auto; height: 4px; background: var(--orange); transform-origin: left; transition: transform .45s var(--out), background .3s; }
