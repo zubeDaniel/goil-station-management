@@ -179,7 +179,7 @@ export default function Creditors() {
                     <section className="creditor" key={c.id}>
                       <header><div><h3>{c.name}</h3><span className="sub">{[c.contact_name, c.contact_phone].filter(Boolean).join(', ')}</span></div>
                         {used !== null && used >= 80 ? <Tag tone={used >= 100 ? 'bad' : 'warn'}>{used >= 100 ? 'Over the limit' : 'Near the limit'}</Tag> : owed <= 0.005 ? <Tag tone="good">Nothing owed</Tag> : null}</header>
-                      <div className="figures" style={{ gridTemplateColumns: '1fr' }}><div style={{ border: 0, padding: 0 }}><dd>{ghs(owed)}</dd></div></div>
+                      <strong className="owed">{ghs(owed)}</strong>
                       {used !== null ? (<><div className={`meter ${used >= 100 ? 'bad' : used >= 80 ? 'warn' : ''}`} role="img" aria-label={`${percent(used, 0)} of the limit used`}><i style={{ width: `${Math.min(used, 100)}%` }} /></div>
                         <span className="sub">{percent(used, 0)} of the {ghs(lim, 0)} limit, {owed > lim ? `${ghs(owed - lim, 0)} over` : `${ghs(lim - owed, 0)} left`}</span></>) : <span className="sub" style={{ color: 'var(--amber)' }}>No credit limit set</span>}
                       <footer><button className="btn btn-sm btn-primary" onClick={() => setOpen({ kind: 'payment', creditor: c })}>Record payment</button><button className="btn btn-sm" onClick={() => setOpen({ kind: 'statement', creditor: c })}>Statement</button>

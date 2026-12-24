@@ -14,10 +14,10 @@ const highest = (rows, key) => rows.reduce((a, b) => (a && a[key] >= b[key] ? a 
 const tradingDays = (r) => r.insights.daily.filter(d => d.litres > 0)
 const millions = (v) => (Math.abs(v) >= 1e6 ? `GHS ${(v / 1e6).toFixed(2)}M` : ghs(v, 0))
 
-// Each part's colour and its wash, the same on the page (report.css) and in the PDF.
+// Each part's colour and its wash, used by report.css.
 export const PART_COLOR = {
-  summary: ['#1C1C1E', '#EDEEF0'], fuel: ['#C84F12', '#FDF0E7'], stock: ['#1F5FA8', '#E9F0FA'], credit: ['#8A4B08', '#FCF1DC'],
-  money: ['#1A6B3A', '#E6F3EB'], checks: ['#1C1C1E', '#EDEEF0'], daily: ['#1C1C1E', '#EDEEF0'],
+  summary: ['#4C463B', '#F3EEE1'], fuel: ['#C9540F', '#FFF0E2'], stock: ['#1C4F8C', '#E4EDF8'], credit: ['#7A4300', '#FCEBCB'],
+  money: ['#2B5E35', '#E3F0E1'], checks: ['#4C463B', '#F3EEE1'], daily: ['#4C463B', '#F3EEE1'],
 }
 
 // ── What each part comes down to ───────────────────────────────
@@ -368,5 +368,6 @@ export const recordNote = (r) => {
 
 export const salesNet = (r) => {
   const all = r.section2_sales_book.map(s => num(s.variance_ghs)), over = all.filter(v => v > SALES_TOLERANCE), short = all.filter(v => v < -SALES_TOLERANCE)
+  if (!over.length && !short.length) return ''
   return `Over on ${plural(over.length, 'day')} by ${ghs(sum(over, v => v))}, short on ${plural(short.length, 'day')} by ${ghs(Math.abs(sum(short, v => v)))}.`
 }

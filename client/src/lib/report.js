@@ -16,7 +16,7 @@ export { SALES_TOLERANCE }
 
 const RANK = { bad: 0, warn: 1, info: 2, good: 3 }
 const worstFirst = (a, b) => RANK[a.tone] - RANK[b.tone]
-const TONE = { critical: 'bad', warning: 'warn', positive: 'good' }
+export const TONE = { critical: 'bad', warning: 'warn', positive: 'good' }
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const listDates = (dates, max = 8) => `${dates.slice(0, max).map(dayMonth).join(', ')}${dates.length > max ? ` and ${dates.length - max} more` : ''}`
 // The server writes "15 day(s)" and joins clauses with " - ".

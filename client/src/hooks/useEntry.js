@@ -31,6 +31,14 @@ export function useMonth() {
   return [month, setMonth]
 }
 
+export function useYear() {
+  const [params, setParams] = useSearchParams()
+  const now = thisMonth().slice(0, 4), asked = params.get('year')
+  const year = /^20\d{2}$/.test(asked || '') && asked <= now ? asked : now
+  const setYear = useCallback((y) => put(setParams, 'year', y, now), [setParams, now])
+  return [year, setYear, now]
+}
+
 // Asks before the tab closes while something typed has not been saved.
 export function useUnsaved(dirty) {
   useEffect(() => {

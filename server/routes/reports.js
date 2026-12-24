@@ -6,6 +6,7 @@ const { authenticate, adminOrManager } = require('../middleware/auth');
 const { dbError, fetchAll } = require('../lib/db');
 const { num, sumBy, pct, netOfRtt } = require('../lib/station');
 const { buildInsights, compareMonths, monthOutline } = require('../lib/reportInsights');
+const { yearMonth, lastYearMonth } = require('../lib/yearReport');
 
 // ── Report assembly — single source of truth ─────────────────────
 // Previously this logic existed in three places: this file (Section 5
@@ -1148,6 +1149,138 @@ router.get('/', authenticate, adminOrManager, async (req, res) => {
   }
 });
 
+// Everything the report says about one month. The annual report is made of these, one for each
+// month, so the two can never disagree. `once` lets a caller that builds several months read
+// each of them a single time; `trend: false` leaves out the four older months of the chart.
+async function buildMonth(db, month, { userId = null, today, trend = true, once = (key, read) => read() }) {
+  const prevMonth = previousMonthKey(month);
+  // The month itself and the one before are already read in full below.
+  const trendMonths = lastNMonths(month, 6);
+  const olderMonths = trend ? trendMonths.filter(m => m !== month && m !== prevMonth) : [];
+  const { startDate, endDate } = monthDateRange(month);
+
+  // Snapshots (if any) are read first: a frozen margin changes what assembleReport computes.
+  const [frozen, frozenPrev] = await Promise.all([
+    once(`frozen ${month}`, () => loadFrozen(db, month)),
+    once(`frozen ${prevMonth}`, () => loadFrozen(db, prevMonth)),
+  ]);
+
+  const [current, previous, creditorsRes, complianceRes, deliveriesRes, paymentsRes, postCreditsRes, postPaymentsRes, priceRes, attendantsRes, ...olderTrend] = await Promise.all([
+    once(month, () => assembleReport(db, month, frozen)),
+    once(prevMonth, () => assembleReport(db, prevMonth, frozenPrev)),
+    // creditors / compliance_certificates / creditor_payments all carry deleted_at — filtered.
+    db.from('creditors').select('id, name, current_balance_ghs, credit_limit_ghs, is_active').is('deleted_at', null),
+    db.from('compliance_certificates').select('certificate_name, issuing_authority, expiry_date, alert_days_before, status').is('deleted_at', null),
+    // tanker_deliveries has NO deleted_at column — do not add that filter.
+    // A delivery is logged on its real arrival date D and counted by the tank stock entry
+    // dated D+1 (see tankstock.js). The report's tank rows are the lagged window, i.e. business
+    // days [startDate, endDate], so the deliveries that feed them are the plain calendar month
+    // delivery_date in [startDate, endDate] — a truck arriving on the last day of the month
+    // belongs to the same month as the tank row that counts it.
+    db.from('tanker_deliveries').select('delivery_date, fuel_type, tank_id, bol_number, truck_registration, expected_litres, actual_litres, shortage_litres').gte('delivery_date', startDate).lte('delivery_date', endDate).order('delivery_date', { ascending: true }),
+    // Payments are not part of the one-day entry lag (only meter / sales / credit_sales are).
+    db.from('creditor_payments').select('creditor_id, payment_date, amount_ghs, payment_method, reference').gte('payment_date', startDate).lte('payment_date', endDate).is('deleted_at', null).order('payment_date', { ascending: true }),
+    // Everything recorded AFTER the month, to rebuild the month-end creditor balance
+    // from today's balance. credit_sales rides the one-day lag, payments do not.
+    fetchAll(db.from('credit_sales').select('id, creditor_id, total_amount_ghs').gt('sale_date', shiftDateForward(endDate)).is('deleted_at', null)),
+    fetchAll(db.from('creditor_payments').select('id, creditor_id, amount_ghs').gt('payment_date', endDate).is('deleted_at', null)),
+    // fuel_prices is the approved price history (small table), read up to month-end so a row inside the month can be
+    // compared with the price in force before it; select('*') so this still works if effective_time is absent.
+    db.from('fuel_prices').select('*').lte('effective_date', endDate).order('effective_date', { ascending: true }),
+    // Inactive attendants stay in: they may have worked this month.
+    db.from('attendants').select('id, name'),
+    ...olderMonths.map(m => getMonthlyFuelRevenue(db, m)),
+  ]);
+  const trendResults = [
+    ...olderTrend,
+    summariseMonth(prevMonth, previous.section1_fuel_sales),
+    summariseMonth(month, current.section1_fuel_sales),
+  ];
+  if (creditorsRes.error) throw new Error(`Could not read creditors: ${creditorsRes.error.message}`);
+
+  const isCurrentMonth = month === today.slice(0, 7);
+  const enh = buildEnhancements({
+    month, current, trend: trendResults,
+    creditors: creditorsRes.data || [],
+    payments: paymentsRes.data || [], paymentsOk: !paymentsRes.error,
+    postCredits: postCreditsRes.data || [], postPayments: postPaymentsRes.data || [],
+    postOk: !postCreditsRes.error && !postPaymentsRes.error,
+    deliveries: deliveriesRes.data || [], deliveriesOk: !deliveriesRes.error,
+    compliance: complianceRes.data || [],
+    today, frozen,
+    priceRows: priceRes.error ? [] : (priceRes.data || []),
+  });
+  const { extra_flags, ...enhSections } = enh;
+
+  const severityRank = { critical: 0, warning: 1, positive: 2, notice: 3 };
+  // Sales Book revenue is only comparable month to month when both months recorded the cash channel
+  // the same way (see computeFlags).
+  const hasCash = (rows) => sumBy(rows, 'physical_cash_ghs') > 0;
+  const prevCash = hasCash(previous.section2_sales_book);
+  const curCash = hasCash(current.section2_sales_book);
+  const salesBookComparable = prevCash === curCash;
+  const salesBookGap = prevCash === curCash ? null
+    : (prevCash ? 'this month\'s Sales Book has no cash entries yet' : 'last month\'s Sales Book has no cash entries');
+  const daysOf = (r) => new Set(r.section1_fuel_sales.filter(x => num(x.litres_sold) > 0).map(x => x.reading_date)).size;
+  const comparison = compareMonths({
+    current: current.section5_consolidated,
+    previous: previous.has_data ? previous.section5_consolidated : null,
+    currentDays: daysOf(current), previousDays: daysOf(previous),
+    salesBookComparable, isCurrentMonth,
+  });
+  const creditorName = new Map((creditorsRes.data || []).map(c => [c.id, c.name]));
+  const creditorPayments = (paymentsRes.data || []).map(p => ({ ...p, name: creditorName.get(p.creditor_id) || 'Unknown creditor' }));
+  const insights = buildInsights({
+    meter: current.section1_fuel_sales, sales: current.section2_sales_book, expenses: current.expenses_detail,
+    tankStock: current.section6_stock_movement, deliveries: deliveriesRes.data || [],
+    margin: current.dealer_margin_per_litre, isCurrentMonth, daysInMonth: daysInMonthOf(month),
+    attendants: attendantsRes.data || [],
+  });
+  const flags = computeFlags({
+    current, comparison,
+    previousSection5: previous.has_data ? previous.section5_consolidated : null,
+    salesBookComparable, salesBookGap,
+    creditors: creditorsRes.data || [],
+    compliance: complianceRes.data || [],
+    today, isCurrentMonth,
+  }).concat(extra_flags).sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
+
+  // Freeze a closed month the first time it is generated (never the current month, never twice).
+  // Wait a few days past month-end first: the last business day is entered the morning after (and
+  // credit sales / payments for it later still), so freezing on the 1st would lock in a balance that
+  // is still missing the final day's entries.
+  const earliestFreeze = shiftDateForward(shiftDateForward(shiftDateForward(shiftDateForward(endDate))));
+  if (!frozen && today >= earliestFreeze && current.has_data && enhSections.section11_creditor_exposure.balances_available) {
+    const balances = {};
+    enhSections.section11_creditor_exposure.creditors.forEach(c => { if (c.closing_balance !== null) balances[c.creditor_id] = c.closing_balance; });
+    await saveFrozen(db, month, userId, {
+      dealer_margin_per_litre: current.dealer_margin_per_litre,
+      creditor_balances: balances,
+      price_changes: enhSections.price_changes,
+    });
+  }
+
+  return {
+    ...current,
+    ...enhSections,
+    previous_month: {
+      month: prevMonth,
+      has_data: previous.has_data,
+      section5_consolidated: previous.section5_consolidated,
+      sales_book_comparable: salesBookComparable,
+      ...monthOutline({ meter: previous.section1_fuel_sales, sales: previous.section2_sales_book, expenses: previous.expenses_detail }),
+    },
+    creditor_payments: creditorPayments,
+    month_frozen: !!frozen,
+    is_current_month: isCurrentMonth,
+    comparison,
+    insights,
+    deliveries_detail: deliveriesRes.data || [],
+    flags,
+    revenue_trend: trendResults,
+  };
+}
+
 // GET /api/reports/:month
 // Serves both the in-app Reports screen and the PDF export (Reports.jsx
 // no longer calls a separate /pdf/:month — that route re-ran identical
@@ -1160,136 +1293,52 @@ router.get('/:month', authenticate, adminOrManager, async (req, res) => {
   try {
     const { month } = req.params;
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'month must be YYYY-MM' });
-    const prevMonth = previousMonthKey(month);
-    // The month itself and the one before are already read in full below.
-    const trendMonths = lastNMonths(month, 6);
-    const olderMonths = trendMonths.filter(m => m !== month && m !== prevMonth);
-    const { startDate, endDate } = monthDateRange(month);
-    const today = new Date().toISOString().slice(0, 10);
-
-    // Snapshots (if any) are read first: a frozen margin changes what assembleReport computes.
-    const [frozen, frozenPrev] = await Promise.all([
-      loadFrozen(req.supabaseAdmin, month),
-      loadFrozen(req.supabaseAdmin, prevMonth),
-    ]);
-
-    const [current, previous, creditorsRes, complianceRes, deliveriesRes, paymentsRes, postCreditsRes, postPaymentsRes, priceRes, attendantsRes, ...olderTrend] = await Promise.all([
-      assembleReport(req.supabaseAdmin, month, frozen),
-      assembleReport(req.supabaseAdmin, prevMonth, frozenPrev),
-      // creditors / compliance_certificates / creditor_payments all carry deleted_at — filtered.
-      req.supabaseAdmin.from('creditors').select('id, name, current_balance_ghs, credit_limit_ghs, is_active').is('deleted_at', null),
-      req.supabaseAdmin.from('compliance_certificates').select('certificate_name, issuing_authority, expiry_date, alert_days_before, status').is('deleted_at', null),
-      // tanker_deliveries has NO deleted_at column — do not add that filter.
-      // A delivery is logged on its real arrival date D and counted by the tank stock entry
-      // dated D+1 (see tankstock.js). The report's tank rows are the lagged window, i.e. business
-      // days [startDate, endDate], so the deliveries that feed them are the plain calendar month
-      // delivery_date in [startDate, endDate] — a truck arriving on the last day of the month
-      // belongs to the same month as the tank row that counts it.
-      req.supabaseAdmin.from('tanker_deliveries').select('delivery_date, fuel_type, tank_id, bol_number, truck_registration, expected_litres, actual_litres, shortage_litres').gte('delivery_date', startDate).lte('delivery_date', endDate).order('delivery_date', { ascending: true }),
-      // Payments are not part of the one-day entry lag (only meter / sales / credit_sales are).
-      req.supabaseAdmin.from('creditor_payments').select('creditor_id, payment_date, amount_ghs, payment_method, reference').gte('payment_date', startDate).lte('payment_date', endDate).is('deleted_at', null).order('payment_date', { ascending: true }),
-      // Everything recorded AFTER the month, to rebuild the month-end creditor balance
-      // from today's balance. credit_sales rides the one-day lag, payments do not.
-      fetchAll(req.supabaseAdmin.from('credit_sales').select('id, creditor_id, total_amount_ghs').gt('sale_date', shiftDateForward(endDate)).is('deleted_at', null)),
-      fetchAll(req.supabaseAdmin.from('creditor_payments').select('id, creditor_id, amount_ghs').gt('payment_date', endDate).is('deleted_at', null)),
-      // fuel_prices is the approved price history (small table), read up to month-end so a row inside the month can be
-      // compared with the price in force before it; select('*') so this still works if effective_time is absent.
-      req.supabaseAdmin.from('fuel_prices').select('*').lte('effective_date', endDate).order('effective_date', { ascending: true }),
-      // Inactive attendants stay in: they may have worked this month.
-      req.supabaseAdmin.from('attendants').select('id, name'),
-      ...olderMonths.map(m => getMonthlyFuelRevenue(req.supabaseAdmin, m)),
-    ]);
-    const trendResults = [
-      ...olderTrend,
-      summariseMonth(prevMonth, previous.section1_fuel_sales),
-      summariseMonth(month, current.section1_fuel_sales),
-    ];
-    if (creditorsRes.error) throw new Error(`Could not read creditors: ${creditorsRes.error.message}`);
-
-    const isCurrentMonth = month === today.slice(0, 7);
-    const enh = buildEnhancements({
-      month, current, trend: trendResults,
-      creditors: creditorsRes.data || [],
-      payments: paymentsRes.data || [], paymentsOk: !paymentsRes.error,
-      postCredits: postCreditsRes.data || [], postPayments: postPaymentsRes.data || [],
-      postOk: !postCreditsRes.error && !postPaymentsRes.error,
-      deliveries: deliveriesRes.data || [], deliveriesOk: !deliveriesRes.error,
-      compliance: complianceRes.data || [],
-      today, frozen,
-      priceRows: priceRes.error ? [] : (priceRes.data || []),
-    });
-    const { extra_flags, ...enhSections } = enh;
-
-    const severityRank = { critical: 0, warning: 1, positive: 2, notice: 3 };
-    // Sales Book revenue is only comparable month to month when both months recorded the cash channel
-    // the same way (see computeFlags).
-    const hasCash = (rows) => sumBy(rows, 'physical_cash_ghs') > 0;
-    const prevCash = hasCash(previous.section2_sales_book);
-    const curCash = hasCash(current.section2_sales_book);
-    const salesBookComparable = prevCash === curCash;
-    const salesBookGap = prevCash === curCash ? null
-      : (prevCash ? 'this month\'s Sales Book has no cash entries yet' : 'last month\'s Sales Book has no cash entries');
-    const daysOf = (r) => new Set(r.section1_fuel_sales.filter(x => num(x.litres_sold) > 0).map(x => x.reading_date)).size;
-    const comparison = compareMonths({
-      current: current.section5_consolidated,
-      previous: previous.has_data ? previous.section5_consolidated : null,
-      currentDays: daysOf(current), previousDays: daysOf(previous),
-      salesBookComparable, isCurrentMonth,
-    });
-    const creditorName = new Map((creditorsRes.data || []).map(c => [c.id, c.name]));
-    const creditorPayments = (paymentsRes.data || []).map(p => ({ ...p, name: creditorName.get(p.creditor_id) || 'Unknown creditor' }));
-    const insights = buildInsights({
-      meter: current.section1_fuel_sales, sales: current.section2_sales_book, expenses: current.expenses_detail,
-      tankStock: current.section6_stock_movement, deliveries: deliveriesRes.data || [],
-      margin: current.dealer_margin_per_litre, isCurrentMonth, daysInMonth: daysInMonthOf(month),
-      attendants: attendantsRes.data || [],
-    });
-    const flags = computeFlags({
-      current, comparison,
-      previousSection5: previous.has_data ? previous.section5_consolidated : null,
-      salesBookComparable, salesBookGap,
-      creditors: creditorsRes.data || [],
-      compliance: complianceRes.data || [],
-      today, isCurrentMonth,
-    }).concat(extra_flags).sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
-
-    // Freeze a closed month the first time it is generated (never the current month, never twice).
-    // Wait a few days past month-end first: the last business day is entered the morning after (and
-    // credit sales / payments for it later still), so freezing on the 1st would lock in a balance that
-    // is still missing the final day's entries.
-    const earliestFreeze = shiftDateForward(shiftDateForward(shiftDateForward(shiftDateForward(endDate))));
-    if (!frozen && today >= earliestFreeze && current.has_data && enhSections.section11_creditor_exposure.balances_available) {
-      const balances = {};
-      enhSections.section11_creditor_exposure.creditors.forEach(c => { if (c.closing_balance !== null) balances[c.creditor_id] = c.closing_balance; });
-      await saveFrozen(req.supabaseAdmin, month, req.user && req.user.id, {
-        dealer_margin_per_litre: current.dealer_margin_per_litre,
-        creditor_balances: balances,
-        price_changes: enhSections.price_changes,
-      });
-    }
-
-    res.json({
-      ...current,
-      ...enhSections,
-      previous_month: {
-        month: prevMonth,
-        has_data: previous.has_data,
-        section5_consolidated: previous.section5_consolidated,
-        sales_book_comparable: salesBookComparable,
-        ...monthOutline({ meter: previous.section1_fuel_sales, sales: previous.section2_sales_book, expenses: previous.expenses_detail }),
-      },
-      creditor_payments: creditorPayments,
-      month_frozen: !!frozen,
-      is_current_month: isCurrentMonth,
-      comparison,
-      insights,
-      deliveries_detail: deliveriesRes.data || [],
-      flags,
-      revenue_trend: trendResults,
-    });
+    res.json(await buildMonth(req.supabaseAdmin, month, { userId: req.user && req.user.id, today: new Date().toISOString().slice(0, 10) }));
   } catch (err) {
     console.error('Report error:', err);
     res.status(500).json({ error: 'The report could not be put together because some records could not be read. Try again in a moment.' });
+  }
+});
+
+// GET /api/reports/year/:year
+// The monthly reports of one year side by side, cut down to what the annual report needs, and
+// the same months a year earlier when the books go back that far. A closed month that nobody
+// has opened yet is frozen on the way, exactly as opening its monthly report would do.
+const MONTHS_AT_ONCE = 3; // each month is about ten reads; all twelve together would crowd out the other screens
+router.get('/year/:year', authenticate, adminOrManager, async (req, res) => {
+  try {
+    const { year } = req.params;
+    const today = new Date().toISOString().slice(0, 10);
+    if (!/^20\d{2}$/.test(year) || year > today.slice(0, 4)) return res.status(400).json({ error: 'year must be YYYY, and not in the future' });
+    const db = req.supabaseAdmin, seen = new Map();
+    const once = (key, read) => { if (!seen.has(key)) seen.set(key, read()); return seen.get(key); };
+    const inTurn = async (list, make) => {
+      const out = [];
+      for (let i = 0; i < list.length; i += MONTHS_AT_ONCE) out.push(...await Promise.all(list.slice(i, i + MONTHS_AT_ONCE).map(make)));
+      return out;
+    };
+    const all = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`).filter(m => m <= today.slice(0, 7));
+    const reports = await inTurn(all, m => buildMonth(db, m, { userId: req.user && req.user.id, today, trend: false, once }));
+    const months = reports.map(yearMonth);
+
+    const before = String(year - 1), used = months.filter(m => m.has_data).map(m => m.month);
+    const { data: older, error } = await db.from('pump_meter_readings').select('id')
+      .gte('reading_date', shiftDateForward(`${before}-01-01`)).lte('reading_date', shiftDateForward(`${before}-12-31`)).limit(1);
+    if (error) throw new Error(`Could not read ${before}: ${error.message}`);
+    const lastYear = !older.length ? [] : (await inTurn(used.map(m => `${before}${m.slice(4)}`), async (m) => {
+      const r = await once(m, async () => assembleReport(db, m, await loadFrozen(db, m)));
+      return r.has_data ? lastYearMonth(m, r) : null;
+    })).filter(Boolean);
+
+    res.json({
+      year, generated_on: today, months, last_year: lastYear,
+      // The books of a year are complete a few days into January, like any month (see buildMonth).
+      closed: today > `${Number(year) + 1}-01-04`,
+      certificates: reports.length ? reports[reports.length - 1].section14_compliance_expiry : null,
+    });
+  } catch (err) {
+    console.error('Annual report error:', err);
+    res.status(500).json({ error: 'The annual report could not be put together because some records could not be read. Try again in a moment.' });
   }
 });
 

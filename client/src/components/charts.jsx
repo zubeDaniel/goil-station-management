@@ -111,7 +111,9 @@ export function Lines({ points, series, height = 230, format = compact, tipForma
         const y = (v) => height - bottom - (Math.max(v, 0) / scale.max) * (height - top - bottom)
         const step = (w - LEFT - 8) / Math.max(points.length - 1, 1)
         const x = (i) => LEFT + step * i
-        const path = (k) => points.map((p, i) => (p[k] === null ? '' : `${i ? 'L' : 'M'}${x(i)},${y(p[k])}`)).join('')
+        // A day with no figure breaks the line instead of being drawn across.
+        const known = (p, k) => p && p[k] !== null && p[k] !== undefined
+        const path = (k) => points.map((p, i) => (known(p, k) ? `${known(points[i - 1], k) ? 'L' : 'M'}${x(i)},${y(p[k])}` : '')).join('')
         const every = Math.ceil(56 / step)
         return (<>
           <Grid scale={scale} y={y} x0={LEFT} x1={w} format={format} />
@@ -151,7 +153,7 @@ export function OverUnder({ points, unit = 'L', tolerance = 0, height = 170, lab
             const cx = LEFT + step * (i + 0.5), h = Math.max(Math.abs(p.value) * k, p.value ? 1 : 0)
             return (
               <g key={p.date}>
-                <rect className="grow" style={{ '--i': i, '--o': `${mid}px` }} x={cx - bw / 2} y={p.value > 0 ? mid - h : mid} width={bw} height={h} fill={Math.abs(p.value) <= tolerance ? '#8C96A1' : p.value < 0 ? 'var(--red)' : tolerance ? 'var(--amber)' : 'var(--green)'} />
+                <rect className="grow" style={{ '--i': i, '--o': `${mid}px` }} x={cx - bw / 2} y={p.value > 0 ? mid - h : mid} width={bw} height={h} fill={Math.abs(p.value) <= tolerance ? 'var(--quiet)' : p.value < 0 ? 'var(--red)' : tolerance ? 'var(--amber)' : 'var(--green)'} />
                 {i % every === 0 && <text x={cx} y={height - 6} textAnchor="middle">{dayMonth(p.date)}</text>}
                 <rect className="hit" x={cx - step / 2} y={top} width={step} height={height - top - bottom}
                   onPointerEnter={() => setTip({ x: cx, y: mid - Math.max(p.value, 0) * k, title: dayShort(p.date), rows: [[p.value < 0 ? 'Short by' : 'Over by', `${money(Math.abs(p.value))} ${unit}`]] })} />
@@ -184,7 +186,7 @@ export function Columns({ rows, height = 200, unit = 'L', stacked = false, label
                 <g className="grow" style={{ '--i': i * 4, '--o': `${y(0)}px` }}>{stacked ? (<>
                   {r.sxp > 0 && <rect x={cx - bw / 2} y={y(r.sxp)} width={bw} height={y(0) - y(r.sxp)} fill={COLOR.sxp} />}
                   {r.dxp > 0 && <path d={capped(cx - bw / 2, y(v), bw, Math.max(y(r.sxp) - y(v) - 2, 1))} fill={COLOR.dxp} />}
-                </>) : v > 0 && <path d={capped(cx - bw / 2, y(v), bw, y(0) - y(v))} fill={v === best ? 'var(--orange)' : 'var(--chart-rest, #8C96A1)'} />}</g>
+                </>) : v > 0 && <path d={capped(cx - bw / 2, y(v), bw, y(0) - y(v))} fill={v === best ? 'var(--orange)' : 'var(--quiet)'} />}</g>
                 {v > 0 && step > 38 && <text className="strong late" x={cx} y={y(v) - 6} textAnchor="middle">{compact(v)}</text>}
                 <text x={cx} y={height - 6} textAnchor="middle">{step < 54 ? r.label.slice(0, 3) : r.label}</text>
                 <rect className="hit" x={cx - step / 2} y={top} width={step} height={height - top - bottom}
@@ -217,14 +219,12 @@ export function Bars({ rows, format = (v) => money(v, 0), share = true }) {
 
 // ── Report charts ──────────────────────────────────────────────
 
-// The month's daily litres as a skyline under the report's headline. On charcoal, so
-// the fuels use the lighter pair.
+// The month's daily litres as a skyline under the report's headline.
 export function Skyline({ days, slots, marks = [], height = 150 }) {
   const by = Object.fromEntries(days.map(d => [d.date, d])), max = Math.max(...days.map(d => d.litres), 1)
   const best = days.reduce((a, b) => (a && a.litres >= b.litres ? a : b), null)
-  const lit = { sxp: 'var(--sxp-lit)', dxp: 'var(--dxp-lit)' }
   return (
-    <Frame height={height} label={`Litres sold each day, highest ${money(max, 0)}`} legend={<Legend items={[['Super', lit.sxp], ['Diesel', lit.dxp]]} />}>
+    <Frame height={height} label={`Litres sold each day, highest ${money(max, 0)}`} legend={<Legend items={[['Super', COLOR.sxp], ['Diesel', COLOR.dxp]]} />}>
       {(w, setTip) => {
         const top = 24, bottom = 20, y = (v) => height - bottom - (v / max) * (height - top - bottom), step = w / slots.length, bw = step * 0.78, every = Math.ceil(24 / step)
         return slots.map((date, i) => {
@@ -233,8 +233,8 @@ export function Skyline({ days, slots, marks = [], height = 150 }) {
           return (
             <g key={date}>
               <g className="grow" style={{ '--i': i, '--o': `${y(0)}px` }}>
-              {d && d.sxp > 0 && <rect x={x} y={y(d.sxp)} width={bw} height={y(0) - y(d.sxp)} fill={lit.sxp} />}
-              {d && d.dxp > 0 && <path d={capped(x, y(d.litres), bw, Math.max(y(d.sxp) - y(d.litres) - (d.sxp > 0 ? 2 : 0), 1))} fill={lit.dxp} />}
+              {d && d.sxp > 0 && <rect x={x} y={y(d.sxp)} width={bw} height={y(0) - y(d.sxp)} fill={COLOR.sxp} />}
+              {d && d.dxp > 0 && <path d={capped(x, y(d.litres), bw, Math.max(y(d.sxp) - y(d.litres) - (d.sxp > 0 ? 2 : 0), 1))} fill={COLOR.dxp} />}
               </g>
               {d && d === best && <text className="strong late" x={Math.min(Math.max(cx, 44), w - 44)} y={y(d.litres) - 8} textAnchor="middle">Best, {money(d.litres, 0)} L</text>}
               {i % every === 0 && <text x={cx} y={height - 4} textAnchor="middle">{parseInt(date.slice(8), 10)}</text>}
@@ -272,7 +272,7 @@ export function MonthCalendar({ weeks, headings }) {
 
 // What is earned, what each kind of expense takes away, and what is left.
 export function Fall({ steps, height = 260 }) {
-  const color = { start: 'var(--orange)', less: 'var(--charcoal)', end: 'var(--green)', loss: 'var(--red)' }
+  const color = { start: 'var(--orange)', less: '#B9AE9A', end: 'var(--green)', loss: 'var(--red)' }
   const top = 24, bottom = 54, low = Math.min(...steps.map(s => Math.min(s.from, s.to)), 0), high = Math.max(...steps.map(s => Math.max(s.from, s.to)), 1)
   return (
     <Frame height={height} label={`Margin and expenses: ${steps.map(s => `${s.label} ${money(s.value, 0)}`).join(', ')}`}>
