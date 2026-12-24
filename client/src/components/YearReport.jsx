@@ -32,9 +32,9 @@ export default function YearReport({ f }) {
   return (<div className="report is-summary is-year" style={{ '--part': 'var(--ink)', '--part-wash': 'var(--ground)' }}>
     <section className="sign">
       <h2>{litres(t.total_litres)} sold in {f.whole ? f.year : f.span}.</h2>
-      <p className="sub"><span className="left">{ghs(net, 0)}</span> {net < 0 ? 'lost' : 'left'} after expenses. {f.days} trading days in {months.length} month{months.length === 1 ? '' : 's'}.</p>
+      <p className="sub"><span className="left">{ghs(net, 0)}</span> {net < 0 ? 'lost after expenses' : t.total_expenses > 0 ? 'left after expenses' : 'earned, before any expenses are entered'}. {f.days} trading days in {months.length} month{months.length === 1 ? '' : 's'}.</p>
       <dl className="dials">
-        {[['Sold a day', litres(f.perDay), change('total_litres')], ['Total sales', ghs(t.total_revenue, 0), change('total_revenue')], ['Dealer margin', ghs(t.dealer_earnings, 0), change('dealer_earnings')], ['Left after expenses', ghs(net, 0), change('net_dealer_profit') || `${ghs(t.total_expenses, 0)} of expenses`]]
+        {[['Sold a day', litres(f.perDay), change('total_litres')], ['Total sales', ghs(t.total_revenue, 0), change('total_revenue')], ['Dealer margin', ghs(t.dealer_earnings, 0), change('dealer_earnings')], [t.total_expenses > 0 ? 'Left after expenses' : 'Margin before expenses', ghs(net, 0), change('net_dealer_profit') || (t.total_expenses > 0 ? `${ghs(t.total_expenses, 0)} of expenses` : 'no expenses entered')]]
           .map(([label, value, note]) => <div key={label}><dt>{label}</dt><dd className={label.startsWith('Left') && net < 0 ? 'is-down' : ''}><Rolling value={value} /></dd><small>{note}</small></div>)}
       </dl>
     </section>
@@ -76,7 +76,7 @@ export default function YearReport({ f }) {
     )}
 
     <div className="cols">
-      <Sheet title="Fuel that is not explained" note="What the dips show against the meters and deliveries. Up to 0.5% of the litres sold is normal.">
+      <Sheet title="Fuel that is not explained" note="What the dips show against the meters and deliveries. Up to 0.5% of the litres sold is normal, and never less than 50 L a tank.">
         {f.checked.length ? (
           <Table heads={[['Month'], ['Difference', 1], ['Limit', 1], ['', 1]]} foot={['Total', `${signed(f.unexplained, 0)} L`, litres(f.allowed), '']}>
             {f.checked.map(m => <tr key={m.month}>{month(m)}<N><Variance value={m.stock_check.unexplained} unit=" L" /></N><N>{litres(m.stock_check.tolerance)}</N><td className="n"><Tag tone={m.stock_check.needs_review ? 'warn' : 'good'}>{m.stock_check.needs_review ? 'Look into' : 'Fine'}</Tag></td></tr>)}

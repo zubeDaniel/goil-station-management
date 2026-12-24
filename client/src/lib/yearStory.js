@@ -2,8 +2,8 @@
 // page and the annual PDF both read this, so they always show the same figures.
 import { addDays, dayYear, monthName, monthRange, monthShort } from './dates'
 import { ghs, litres, num, percent, sum } from './format'
-import { bridgeAnswer, fuelAnswer, fuelTrail, HIGH_CREDIT, marginBridge, marginLine, moneyAnswer, moneyTrail, riskAnswer, stepsOf } from './reportStory'
-import { TONE } from './report'
+import { bigDebts, bridgeAnswer, debtAction, debtRisk, earnedAnswer, fuelAnswer, fuelTrail, HIGH_CREDIT, marginBridge, marginLine, moneyAnswer, moneyTrail, overBanked, riskAnswer, stepsOf } from './reportStory'
+import { spanOf, TONE } from './report'
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const and = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`)
@@ -40,8 +40,16 @@ export function yearFigures(y) {
   const fuel = stock.length ? { opening: num(stock[0].stock.combined.opening), received: sum(stock, m => m.stock.combined.received), sold: sum(stock, m => m.stock.combined.sold), closing: num(stock.at(-1).stock.combined.closing) } : null
   const pump = { sxp: sum(months, m => m.pump_sales.sxp), dxp: sum(months, m => m.pump_sales.dxp), total: sum(months, m => m.pump_sales.total) }
   const channels = addUp(months, 'channels', 'key', ['amount'])
-  const money = banking.length ? moneyTrail({ pump: pump.total, other: sum(channels.filter(c => c.key === 'lubricant_ghs' || c.key === 'genset_ghs'), 'amount'), total: sum(banking, m => m.banking.sales), credit: sum(banking, m => m.banking.credit), paid: sum(banking, m => m.banking.payments), banked: sum(banking, m => m.banking.banked) }) : null
+  const trail = banking.length ? moneyTrail({ pump: pump.total, other: sum(channels.filter(c => c.key === 'lubricant_ghs' || c.key === 'genset_ghs'), 'amount'), total: sum(banking, m => m.banking.sales), credit: sum(banking, m => m.banking.credit), paid: sum(banking, m => m.banking.payments), banked: sum(banking, m => m.banking.banked) }) : null
+  const money = trail && { ...trail, oneDay: sum(banking, m => m.banking.one_day) / banking.length }
+  const cashOf = (m) => num(m.channels.find(c => c.key === 'physical_cash_ghs')?.amount), late = last.days_behind || null
   return {
+    late, full,
+    // Months where the sales book has entries but no cash, though the station does take cash.
+    noCash: months.some(m => cashOf(m) > 0) ? banking.filter(m => m.banking.sales > 0 && !cashOf(m)).map(m => m.month) : [],
+    // Months with no expenses at all. The running month may simply not have had its bills yet.
+    noSpend: months.filter(m => !(m.spent > 0) && !(m.is_current_month && m.days < 20)).map(m => m.month),
+    debts: bigDebts(creditors.map(c => ({ id: c.id, name: c.name, limit: c.limit, owes: num(c.closing) })), days ? pump.total / days : 0),
     // The best earner, among months whose bills are all in.
     top: extreme(ranked, 'left', 1),
     year: y.year, prepared: y.generated_on, months, first, last, t, days, whole, upTo, inside,
@@ -77,18 +85,19 @@ function lastYear(y, months) {
     const change = before[key] > 0 ? (now[key] / before[key] - 1) * 100 : null, gap = now[key] - before[key]
     return { key, label, now: show(now[key]), before: show(before[key]), difference: `${gap >= 0 ? '+' : '−'}${show(Math.abs(gap))}`, change, tone: change === null || !good || Math.abs(change) < 0.05 ? '' : change * good > 0 ? 'is-up' : 'is-down' }
   }
+  const spentBoth = now.total_expenses > 0 && before.total_expenses > 0
   const G = (v) => ghs(v, 0), L = (v) => litres(v), of = (t, days) => ({ days, litres: t.total_litres, margin: t.dealer_earnings, expenses: t.total_expenses })
   return {
     was, months: pairs, span: `${word(pairs[0].now.month)}${pairs.length > 1 ? ` to ${word(pairs.at(-1).now.month)}` : ''}`,
-    rows: [row('total_litres', 'Litres sold', L, 1), row('total_revenue', 'Total sales', G, 1), row('dealer_earnings', 'Dealer margin', G, 1), row('total_expenses', 'Expenses', G, -1), row('net_dealer_profit', 'Left after expenses', G, 1), row('total_banked', 'Banked', G, 1), row('total_credit', 'Credit sales', G, 0)],
-    bridge: marginBridge(of(now, sum(pairs, p => p.now.days)), of(before, sum(pairs, p => p.before.days)), { perDay: false, names: [was, y.year] }),
+    rows: [row('total_litres', 'Litres sold', L, 1), row('total_revenue', 'Total sales', G, 1), row('dealer_earnings', 'Dealer margin', G, 1), ...(now.total_expenses > 0 || before.total_expenses > 0 ? [row('total_expenses', 'Expenses', G, -1)] : []), row('net_dealer_profit', now.total_expenses > 0 ? 'Left after expenses' : 'Margin before expenses', G, 1), row('total_banked', 'Banked', G, 1), row('total_credit', 'Credit sales', G, 0)],
+    bridge: spentBoth && marginBridge(of(now, sum(pairs, p => p.now.days)), of(before, sum(pairs, p => p.before.days)), { perDay: false, names: [was, y.year] }),
   }
 }
 
 // The margin of the year down to what was left, one step for each kind of expense.
 export function yearFall(f, most = 5) {
   const few = f.expenses.length > most ? [...f.expenses.slice(0, most - 1), { category: 'All others', amount: sum(f.expenses.slice(most - 1), 'amount') }] : f.expenses
-  return stepsOf([{ label: 'Dealer margin', value: f.t.dealer_earnings, kind: 'start' }, ...few.map(e => ({ label: e.category, value: -e.amount, kind: 'less' })), { label: 'Left', value: f.t.net_dealer_profit, kind: f.t.net_dealer_profit < 0 ? 'loss' : 'end' }])
+  return stepsOf([{ label: 'Dealer margin', value: f.t.dealer_earnings, kind: 'start' }, ...few.map(e => ({ label: e.category, value: -e.amount, kind: 'less' })), { label: f.t.total_expenses > 0 ? 'Left' : 'Before expenses', value: f.t.net_dealer_profit, kind: f.t.net_dealer_profit < 0 ? 'loss' : 'end' }])
 }
 export const yearFuel = (f) => f.fuel && fuelTrail(f.fuel)
 
@@ -100,15 +109,19 @@ export const yearLead = (f) => {
 const pastLimit = (f) => f.creditors.filter(c => c.used >= HIGH_CREDIT).sort((a, b) => b.used - a.used)
 export function yearRisks(f) {
   return [
+    ...(f.late ? [`the books are ${f.late.count} days behind (${spanOf(f.late.from, f.late.to)})`] : []),
+    ...f.debts.map(debtRisk),
     ...pastLimit(f).map(c => `${c.name} has used ${percent(c.used, 0)} of the credit limit`),
     ...f.certificates.map(c => `the ${c.certificate_name.toLowerCase()} ${c.days_left < 0 ? 'has expired' : `runs out on ${dayYear(c.expiry_date)}`}`),
   ]
 }
 export function yearAnswers(f) {
   const net = f.t.net_dealer_profit, bridge = f.versus?.bridge, risks = yearRisks(f), late = f.bankMonths.filter(m => m.banking.late).length, losses = f.months.filter(m => m.left < 0)
+  const spent = f.t.total_expenses > 0, over = f.money && overBanked(f.money), most = over && f.bankMonths.reduce((a, m) => (m.banking.gap < a.banking.gap ? m : a)), share = over && most.banking.gap / f.money.gap
+  const where = over ? `${f.bankMonths.length > 1 && share > 0.5 ? ` ${percent(Math.min(share, 1) * 100, 0)} of it is in ${word(most.month)}.` : ''}${f.noCash.length ? ` The sales book has no cash for ${and(f.noCash.map(word))}.` : ''}` : ''
   return [
-    { ask: 'Did we make money, and what changed it?', tone: net > 0 && !losses.length ? 'good' : 'warn', say: `${net >= 0 ? `${net > 0 ? 'Yes' : 'No'}. ${ghs(net, 0)} was left after expenses.` : `No. Expenses were ${ghs(-net, 0)} more than the margin.`}${losses.length ? ` ${and(losses.map(m => word(m.month)))} ended with a loss.` : ''}${bridge ? ` Over ${f.versus.span}, ${bridgeAnswer(bridge, f.versus.was)}` : ''}` },
-    { ask: 'Did all the money reach the bank?', tone: !f.money ? 'info' : late || f.money.gap > sum(f.bankMonths, m => m.banking.one_day) / f.bankMonths.length ? 'warn' : 'good', say: f.money ? `${moneyAnswer(f.money, !f.whole)}${late ? ` Banking ran behind sales in ${plural(late, 'month')}.` : ''}` : 'Nothing is entered in the sales book or the bank book.' },
+    { ask: 'Did we make money, and what changed it?', tone: net <= 0 || losses.length ? 'warn' : spent && !f.noSpend.length ? 'good' : 'info', say: `${net > 0 && !spent ? earnedAnswer(f.t.dealer_earnings) : net >= 0 ? `${net > 0 ? 'Yes' : 'No'}. ${ghs(net, 0)} was left after expenses.` : `No. Expenses were ${ghs(-net, 0)} more than the margin.`}${losses.length ? ` ${and(losses.map(m => word(m.month)))} ended with a loss.` : ''}${spent && f.noSpend.length ? ` No expenses are entered for ${and(f.noSpend.map(word))}.` : ''}${bridge ? ` Over ${f.versus.span}, ${bridgeAnswer(bridge, f.versus.was)}` : ''}` },
+    { ask: 'Did all the money reach the bank?', tone: !f.money ? 'info' : late || over || f.money.gap > f.money.oneDay ? 'warn' : 'good', say: f.money ? `${moneyAnswer(f.money, !f.whole)}${where}${late ? ` Banking ran behind sales in ${plural(late, 'month')}.` : ''}` : 'Nothing is entered in the sales book or the bank book.' },
     { ask: 'Is all the fuel accounted for?', tone: !f.checked.length ? 'info' : f.reviewed.length ? 'warn' : 'good', say: f.checked.length ? `${fuelAnswer(f.unexplained, f.allowed, Math.abs(f.unexplained) > f.allowed)}${f.reviewed.length ? ` ${and(f.reviewed.map(m => word(m.month)))} went past the monthly limit.` : ''}` : 'No tank dips are entered.' },
     { ask: 'What drives sales?', tone: 'info', say: f.slow ? `${word(f.best.month)} was the best${f.among || ' month'}, at ${litres(f.best.perDay)} a day. ${word(f.slow.month)} was the slowest, at ${litres(f.slow.perDay)}.` : `An average day sold ${litres(f.perDay)}.` },
     { ask: 'What could go wrong next?', tone: risks.length ? 'warn' : 'good', say: riskAnswer(risks) },
@@ -118,14 +131,19 @@ export function yearAnswers(f) {
 // Points to settle before the next year, most urgent first.
 export function yearActions(f) {
   const out = [], add = (level, what, why, see) => out.push({ level, what, why, see })
+  if (f.late) add(1, `Enter the books for ${spanOf(f.late.from, f.late.to)}.`, `${plural(f.late.count, 'day')} without meters, sales or dips.`, 'A')
+  f.debts.forEach(c => add(...debtAction(c)))
   pastLimit(f).forEach(c => add(1, `Agree a payment plan with ${c.name}.`, `Owes ${ghs(c.closing, 0)}, ${percent(c.used, 0)} of the limit.`, '5'))
   f.certificates.forEach(c => add(c.days_left <= 30 ? 1 : 2, `Renew the ${c.certificate_name.toLowerCase()}.`, c.days_left < 0 ? 'It has expired.' : `Expires on ${dayYear(c.expiry_date)}.`, '5'))
-  if (f.reviewed.length) add(1, `Find out why stock did not agree in ${and(f.reviewed.map(m => word(m.month)))}.`, 'The difference was more than 0.5% of the litres sold.', '3')
+  if (f.reviewed.length) add(1, `Find out why stock did not agree in ${and(f.reviewed.map(m => word(m.month)))}.`, 'The difference was more than each month allows.', '3')
   if (f.inside.length) add(1, `Enter the books for ${and(f.inside.map(word))}.`, 'Those months are empty, so the totals of the year are too low.', 'A')
+  if (f.noCash.length) add(1, `Enter the cash sales for ${and(f.noCash.map(word))} in the sales book.`, 'The sales book has no cash for that time, so total sales are too low.', '2')
+  else if (f.money && overBanked(f.money)) add(2, `Find what the extra ${ghs(-f.money.gap, 0)} in the bank was for.`, 'Enter the sales or the creditor payments that are missing from the books.', '2')
+  if (f.noSpend.length) add(2, `Enter the expenses for ${f.noSpend.length === f.months.length && f.noSpend.length > 2 ? 'every month' : and(f.noSpend.map(word))}.`, 'None are entered, so nobody can see what was really left.', '1')
   if (f.deliveries.short > 0.5) add(2, 'Take up the short deliveries with the supplier.', `${litres(f.deliveries.short)} below the waybills over the year.`, '3')
-  const open = f.creditors.filter(c => !(c.limit > 0)); if (open.length) add(2, `Set a credit limit for ${and(open.slice(0, 4).map(c => c.name))}.`, 'Without one there is no warning when they owe too much.', '5')
+  const open = f.creditors.filter(c => !(c.limit > 0) && num(c.closing) > 0.5 && !f.debts.some(d => d.id === c.id)); if (open.length) add(2, `Set a credit limit for ${and(open.slice(0, 4).map(c => c.name))}.`, 'Without one there is no warning when they owe too much.', '5')
   const meters = sum(f.months, m => m.checks.meter_errors); if (meters) add(2, 'Correct the meter book.', `${plural(meters, 'reading')} do not follow on or read an impossible amount. The monthly reports list them.`, '5')
-  const grew = f.creditors.filter(c => num(c.closing) - num(c.opening) > 1 && !(c.used >= HIGH_CREDIT)); if (grew.length) add(3, `Bring down what ${and(grew.slice(0, 4).map(c => c.name))} ${grew.length === 1 ? 'owes' : 'owe'}.`, 'They owe more than when the period began.', '5')
+  const grew = f.creditors.filter(c => num(c.closing) - num(c.opening) > 1 && !(c.used >= HIGH_CREDIT) && !f.debts.some(d => d.id === c.id)); if (grew.length) add(3, `Bring down what ${and(grew.slice(0, 4).map(c => c.name))} ${grew.length === 1 ? 'owes' : 'owe'}.`, 'They owe more than when the period began.', '5')
   return out.sort((a, b) => a.level - b.level)
 }
 

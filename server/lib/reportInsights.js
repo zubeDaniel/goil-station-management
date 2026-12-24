@@ -110,8 +110,11 @@ function salesGaps(sales, tolerance = SALES_TOLERANCE) {
 // Month against month. When either month is missing days (this month always is,
 // until it ends), totals are not comparable: "litres down 55%" on the 14th only
 // means half the month is left. Those are compared per trading day instead.
+const MIN_DAYS_TO_COMPARE = 5;
 function compareMonths({ current, previous, currentDays, previousDays, salesBookComparable, isCurrentMonth }) {
   if (!previous || !(previousDays > 0) || !(currentDays > 0)) return { available: false };
+  // One slow Tuesday is not a slow month.
+  if (isCurrentMonth && currentDays < MIN_DAYS_TO_COMPARE) return { available: false, too_early: true, current_days: currentDays, previous_days: previousDays };
   const perDay = isCurrentMonth || Math.abs(currentDays - previousDays) > 2;
   const at = (v, days) => (perDay ? v / days : v);
   const metric = (key) => {
@@ -125,7 +128,17 @@ function compareMonths({ current, previous, currentDays, previousDays, salesBook
   return { available: true, basis: perDay ? 'per_day' : 'total', current_days: currentDays, previous_days: previousDays, metrics };
 }
 
-function buildInsights({ meter, sales, expenses, tankStock, deliveries, margin, isCurrentMonth, daysInMonth, attendants = [] }) {
+// The days of this month that nobody has entered, up to yesterday. Yesterday alone is no
+// delay: its readings are taken this morning.
+function daysBehind(daily, month, today) {
+  const next = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 864e5).toISOString().slice(0, 10);
+  const from = daily.length ? next(daily.at(-1).date) : `${month}-01`;
+  let to = null, count = 0;
+  for (let d = from; d < today && d.startsWith(month); d = next(d)) { to = d; count++; }
+  return count > 1 ? { from, to, count } : null;
+}
+
+function buildInsights({ meter, sales, expenses, tankStock, deliveries, margin, isCurrentMonth, daysInMonth, attendants = [], month, today }) {
   const daily = dailyRows(meter, margin);
   const trading = daily.filter(d => d.litres > 0);
   const litres = sumBy(trading, 'litres');
@@ -135,9 +148,10 @@ function buildInsights({ meter, sales, expenses, tankStock, deliveries, margin, 
     daily,
     trading_days: trading.length,
     days_in_month: daysInMonth,
+    days_behind: isCurrentMonth ? daysBehind(daily, month, today) : null,
     avg_daily_litres: avg,
     // Straight-line: this month's average day, repeated to month end.
-    projection: isCurrentMonth && trading.length >= 5
+    projection: isCurrentMonth && trading.length >= MIN_DAYS_TO_COMPARE
       ? { litres: avg * daysInMonth, earnings: avg * daysInMonth * margin, based_on_days: trading.length }
       : null,
     weekday: weekdayPattern(daily),
@@ -150,4 +164,4 @@ function buildInsights({ meter, sales, expenses, tankStock, deliveries, margin, 
   };
 }
 
-module.exports = { buildInsights, compareMonths, monthOutline };
+module.exports = { buildInsights, compareMonths, monthOutline, MIN_DAYS_TO_COMPARE };

@@ -5,7 +5,7 @@ const router = express.Router();
 const { authenticate, adminOrManager } = require('../middleware/auth');
 const { dbError, fetchAll } = require('../lib/db');
 const { num, sumBy, pct, netOfRtt } = require('../lib/station');
-const { buildInsights, compareMonths, monthOutline } = require('../lib/reportInsights');
+const { buildInsights, compareMonths, monthOutline, MIN_DAYS_TO_COMPARE } = require('../lib/reportInsights');
 const { yearMonth, lastYearMonth } = require('../lib/yearReport');
 
 // ── Report assembly — single source of truth ─────────────────────
@@ -135,6 +135,7 @@ const FLAG_THRESHOLDS = {
   tankVarianceLitres: 50,    // |actual_variance| on any single tank_stock day
   creditorExposurePct: 0.80, // balance / credit_limit
   unexplainedVariancePct: 0.005, // |monthly unexplained tank residue| / litres sold
+  unexplainedVarianceLitres: 100, // but never less than one day's dip limit for each of the two tanks
 };
 
 // Deterministic, rule-based — no AI narration (matches what was agreed:
@@ -584,7 +585,7 @@ function computeHeadlines({ meter, volumeAverages, trend, month }) {
   const days = Array.from(byDate, ([date, v]) => ({ date, ...v }));
   const live = days.filter(d => d.revenue > 0);
   const zeroDays = days.length - live.length;
-  if (live.length > 0) {
+  if (live.length > 2) { // with one or two days there is nothing to rank
     const best = live.reduce((a, b) => (b.revenue > a.revenue ? b : a));
     const worst = live.reduce((a, b) => (b.revenue < a.revenue ? b : a));
     out.push({ key: 'best_day', tone: 'positive', text: `Best day for sales: ${best.date}, GHS ${nf(best.revenue, 0)} from ${nf(best.litres, 0)} L.` });
@@ -615,8 +616,9 @@ function computeHeadlines({ meter, volumeAverages, trend, month }) {
   // distort revenue), and per reported day so an in-progress month compares
   // fairly with complete ones.
   const cur = (trend || []).find(t => t.month === month);
-  const prior = (trend || []).filter(t => t.month !== month && t.days > 0);
-  if (cur && cur.days > 0) {
+  // A handful of days says little about a month, on either side.
+  const prior = (trend || []).filter(t => t.month !== month && t.days >= MIN_DAYS_TO_COMPARE);
+  if (cur && cur.days >= MIN_DAYS_TO_COMPARE) {
     const perDay = (t) => (t.sxp_litres + t.dxp_litres) / t.days;
     if (prior.length === 0) {
       out.push({ key: 'volume_vs_trailing', tone: 'neutral', text: 'Volume trend: no earlier months on record to compare against.' });
@@ -682,10 +684,11 @@ function computeVarianceReconciliation({ stockSummary, tankRowCount, meter, deli
     shortage: deliveriesOk ? sxp.shortage + dxp.shortage : null,
     sold: sxp.sold + dxp.sold,
   };
-  const tolerance = FLAG_THRESHOLDS.unexplainedVariancePct * combined.sold;
+  const share = FLAG_THRESHOLDS.unexplainedVariancePct * combined.sold;
+  const tolerance = Math.max(share, FLAG_THRESHOLDS.unexplainedVarianceLitres);
   const review = Math.abs(combined.unexplained) > tolerance;
   const text = `Of the ${signedNf(combined.variance)} L net tank variance, ${nf(combined.rtt)} L is explained by RTT, leaving ${signedNf(combined.unexplained)} L unexplained` +
-    (tolerance > 0 ? ` (${review ? 'above' : 'within'} the ${nf(tolerance, 0)} L tolerance, ${nf(FLAG_THRESHOLDS.unexplainedVariancePct * 100, 1)}% of litres sold).` : '.');
+    ` (${review ? 'above' : 'within'} the ${nf(tolerance, 0)} L tolerance${tolerance === share ? `, ${nf(FLAG_THRESHOLDS.unexplainedVariancePct * 100, 1)}% of litres sold` : ''}).`;
   return {
     available: true, sxp, dxp, combined, tolerance_litres: tolerance, needs_review: review,
     shortage_available: deliveriesOk, text,
@@ -1234,8 +1237,10 @@ async function buildMonth(db, month, { userId = null, today, trend = true, once 
     meter: current.section1_fuel_sales, sales: current.section2_sales_book, expenses: current.expenses_detail,
     tankStock: current.section6_stock_movement, deliveries: deliveriesRes.data || [],
     margin: current.dealer_margin_per_litre, isCurrentMonth, daysInMonth: daysInMonthOf(month),
-    attendants: attendantsRes.data || [],
+    attendants: attendantsRes.data || [], month, today,
   });
+  const behind = insights.days_behind;
+  const lateFlags = behind ? [{ severity: 'critical', message: `No meter readings are entered for ${behind.from} to ${behind.to}, ${behind.count} days. Every total in this report is too low until they are.` }] : [];
   const flags = computeFlags({
     current, comparison,
     previousSection5: previous.has_data ? previous.section5_consolidated : null,
@@ -1243,7 +1248,7 @@ async function buildMonth(db, month, { userId = null, today, trend = true, once 
     creditors: creditorsRes.data || [],
     compliance: complianceRes.data || [],
     today, isCurrentMonth,
-  }).concat(extra_flags).sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
+  }).concat(extra_flags, lateFlags).sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
 
   // Freeze a closed month the first time it is generated (never the current month, never twice).
   // Wait a few days past month-end first: the last business day is entered the morning after (and

@@ -9,7 +9,7 @@ function yearMonth(r) {
   const days = i.daily.filter(d => d.litres > 0);
   const dips = i.tanks.flatMap(t => t.levels);
   return {
-    month: r.month, has_data: r.has_data, is_current_month: r.is_current_month, days: i.trading_days, days_in_month: i.days_in_month,
+    month: r.month, has_data: r.has_data, is_current_month: r.is_current_month, days: i.trading_days, days_in_month: i.days_in_month, days_behind: i.days_behind,
     margin_rate: r.dealer_margin_per_litre,
     totals: r.section5_consolidated,
     pump_sales: { sxp: r.fuel_revenue_split.sxp.revenue, dxp: r.fuel_revenue_split.dxp.revenue, total: r.fuel_revenue_split.total.revenue },

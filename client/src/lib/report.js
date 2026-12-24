@@ -37,9 +37,13 @@ export const headlines = (r) => (r.section9_headlines || []).filter(h => !/no ea
   return { tone: TONE[h.tone] || 'info', title: at > 0 ? text.slice(0, at) : text, text: rest && rest[0].toUpperCase() + rest.slice(1) }
 })
 
+// The days nobody has entered yet, as { from, to, count }, or null when the books are up to date.
+export const behind = (r) => r.insights.days_behind || null
+export const spanOf = (from, to) => (from === to ? dayMonth(from) : from.slice(0, 7) === to.slice(0, 7) ? `${Number(from.slice(8))} to ${dayMonth(to)}` : `${dayMonth(from)} to ${dayMonth(to)}`)
 export const comparisonNote = (r) => {
   const days = plural(r.insights.trading_days, 'trading day')
   const c = r.comparison
+  if (c?.too_early) return `${days}, too few to compare with ${monthName(r.previous_month.month)}.`
   if (!c?.available) return `${days}. There is no earlier month to compare with.`
   const before = monthName(r.previous_month.month)
   return c.basis === 'per_day' ? `${days}. Changes compare the average trading day with ${before}.` : `${days}. Changes are against ${before}.`
@@ -132,12 +136,12 @@ export function reconciliation(r) {
   const v = r.section10_variance_reconciliation
   if (!v?.available) return null
   const each = (k) => [v.sxp[k], v.dxp[k], v.combined[k]].map(num)
-  const left = num(v.combined.unexplained), limit = litres(v.tolerance_litres)
+  const left = num(v.combined.unexplained), limit = litres(v.tolerance_litres), why = v.tolerance_litres > num(v.combined.sold) * 0.005 + 0.01 ? '50 L for each tank' : '0.5% of litres sold'
   return {
     rtt: each('rtt'), unexplained: each('unexplained'), review: v.needs_review,
     text: v.needs_review
-      ? `${litres(Math.abs(left), 2)} ${left < 0 ? 'is missing' : 'is extra'} without an explanation. That is past the ${limit} allowed for a month of this size (0.5% of litres sold).`
-      : `The ${litres(Math.abs(left), 2)} left unexplained is within the ${limit} allowed for a month of this size (0.5% of litres sold).`,
+      ? `${litres(Math.abs(left), 2)} ${left < 0 ? 'is missing' : 'is extra'} without an explanation. That is past the ${limit} allowed for a month of this size (${why}).`
+      : `The ${litres(Math.abs(left), 2)} left unexplained is within the ${limit} allowed for a month of this size (${why}).`,
   }
 }
 export const tankNote = (t) => {

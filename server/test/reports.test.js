@@ -75,3 +75,29 @@ test('empty books and wrong years are answered plainly', async (t) => {
   assert.equal(empty.status, 200); assert.ok(empty.body.months.every(m => !m.has_data)); assert.equal(T.generated_reports.length, 0);
   assert.equal((await year('2027', T)).status, 400); assert.equal((await year('abcd', T)).status, 400);
 });
+
+test('days nobody has entered are counted, but not the one still being written up', async (t) => {
+  at(t, '2026-12-24T09:00:00Z');
+  const { body } = await month('2026-12', makeBooks({ to: '2026-12-01' }));
+  assert.deepEqual(body.insights.days_behind, { from: '2026-12-02', to: '2026-12-23', count: 22 });
+  assert.ok(body.flags.some(f => /2026-12-02 to 2026-12-23/.test(f.message)));
+  assert.equal((await month('2026-12', makeBooks({ to: '2026-12-22' }))).body.insights.days_behind, null);
+  assert.equal((await month('2026-11', makeBooks({ to: '2026-12-01' }))).body.insights.days_behind, null);
+});
+
+test('the first days of a month are not judged against a full one', async (t) => {
+  at(t, '2026-12-05T09:00:00Z');
+  const { body } = await month('2026-12', makeBooks({ to: '2026-12-04' }));
+  assert.equal(body.comparison.available, false); assert.equal(body.comparison.too_early, true);
+  assert.ok(!body.flags.some(f => /on last month/.test(f.message)));
+  t.mock.timers.setTime(Date.parse('2026-12-06T09:00:00Z'));
+  assert.equal((await month('2026-12', makeBooks({ to: '2026-12-05' }))).body.comparison.available, true);
+});
+
+test('a short month is allowed at least one dip limit for each tank', async (t) => {
+  at(t, '2026-12-24T09:00:00Z');
+  const few = (await month('2026-12', makeBooks({ to: '2026-12-01' }))).body.section10_variance_reconciliation;
+  assert.equal(few.tolerance_litres, 100);
+  const full = (await month('2026-11', makeBooks({ to: '2026-12-01' }))).body;
+  near(full.section10_variance_reconciliation.tolerance_litres, full.section5_consolidated.total_litres * 0.005, 'full month');
+});

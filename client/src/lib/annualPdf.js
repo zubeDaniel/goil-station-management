@@ -11,6 +11,7 @@ import { bridgeAnswer, HIGH_CREDIT, weekdayAnswer } from './reportStory'
 import * as Y from './yearStory'
 
 const { word } = Y
+const and = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`)
 
 const STATION = 'Kuntunso GOIL'
 
@@ -18,6 +19,7 @@ export function buildAnnualReport(JsPDF, y, { photo, sample } = {}) {
   const f = Y.yearFigures(y), kit = startPdf(JsPDF, { station: STATION, period: f.year }), { doc, p, need, para, section, sub, figure, source, kpis, table, status, beside } = kit
   const shown = (answer, drawn, high, draw, src) => { need(high + 16); p.y = figure(answer, drawn); draw(p.y); p.y += high; if (src) { source(src); p.y += 7 } }
   const { t, months } = f, answers = Y.yearAnswers(f), actions = Y.yearActions(f), name = (m) => bold(word(m.month)), G = (v) => money(v, 0)
+  const spent = t.total_expenses > 0, partMonths = months.filter(m => !f.full.includes(m)), parts = f.full.length > 1 && partMonths.length ? ` ${and(partMonths.map(m => word(m.month)))} ${partMonths.length === 1 ? 'is a part month' : 'are part months'}.` : ''
   const tall = months.length * 6.2 + 32 // a table with a line for each month, and its heading
   const byMonth = (title, heads, cells, foot, src) => table(title, [['Month', false], ...heads.map(h => [h, true])], months.map(m => [name(m), ...cells(m)]), { foot: foot && ['Total', ...foot], pad: 1.3, src })
 
@@ -27,7 +29,7 @@ export function buildAnnualReport(JsPDF, y, { photo, sample } = {}) {
   // ── Summary ───────────────────────────────────────────────────
   section('', 'The year in five answers', Y.yearLead(f), { fresh: true })
   if (f.partly) para(f.partly, { style: 'bold', after: 2 })
-  kpis([['Litres sold', litres(t.total_litres), `${litres(f.perDay)} a day`], ['Total sales', ghs(t.total_revenue, 0), 'all channels'], ['Dealer margin', ghs(t.dealer_earnings, 0), `${ghs(t.dealer_earnings / months.length, 0)} a month`], ['Left after expenses', ghs(t.net_dealer_profit, 0), `${ghs(t.total_expenses, 0)} of expenses`]])
+  kpis([['Litres sold', litres(t.total_litres), `${litres(f.perDay)} a day`], ['Total sales', ghs(t.total_revenue, 0), 'all channels'], ['Dealer margin', ghs(t.dealer_earnings, 0), parts ? `${ghs(sum(f.full, 'margin') / f.full.length, 0)} in a full month` : `${ghs(t.dealer_earnings / months.length, 0)} a month`], spent ? ['Left after expenses', ghs(t.net_dealer_profit, 0), `${ghs(t.total_expenses, 0)} of expenses`] : ['Margin before expenses', ghs(t.net_dealer_profit, 0), 'no expenses entered']])
   kpis([['Super', litres(t.total_sxp_litres), `${percent((t.total_sxp_litres / (t.total_litres || 1)) * 100, 0)} of litres`], ['Diesel', litres(t.total_dxp_litres), `${percent((t.total_dxp_litres / (t.total_litres || 1)) * 100, 0)} of litres`], ['Banked', ghs(t.total_banked, 0), 'all channels'], ['Credit sales', ghs(t.total_credit, 0), plural(f.creditors.length, 'creditor')]]); p.y += 6
   table('', [['', false], ['Question', false, 3.6], ['Answer', false, 7], ['', false]], answers.map((a, n) => [bold(String(n + 1), INK.canopy), bold(a.ask), a.say, status(a.tone, answerWords[a.tone])]), { size: 9, pad: 2.1 })
   if (f.versus) {
@@ -39,8 +41,8 @@ export function buildAnnualReport(JsPDF, y, { photo, sample } = {}) {
   section('1', answers[0].ask, answers[0].say)
   const top = f.top
   sub('Month by month', 70)
-  shown(months.length > 1 ? `${word(top.month)} left the most${f.among}, ${ghs(top.left, 0)}.` : `${ghs(top.left, 0)} was left.`, 'Dealer margin less expenses each month, in GHS.', 50, at => monthBars(doc, { x: X, y: at + 5, w: CW, h: 34, rows: months.map(m => ({ label: m.label, value: m.left, color: m.left < 0 ? INK.red : m === top ? INK.orange : INK.rest })) }), 'meter book and expenses.')
-  byMonth('Margin and expenses by month', ['Trading days', 'Litres', 'Margin a litre', 'Dealer margin', 'Expenses', 'Left GHS'], m => [String(m.days), G(m.litres), money(m.margin_rate), G(m.margin), G(m.spent), bold(G(m.left), m.left < 0 ? INK.red : undefined)], [String(f.days), G(t.total_litres), '', G(t.dealer_earnings), G(t.total_expenses), G(t.net_dealer_profit)], 'meter book and expenses.')
+  shown(months.length > 1 ? `${word(top.month)} ${spent ? 'left' : 'earned'} the most${f.among}, ${ghs(top.left, 0)}.` : `${ghs(top.left, 0)} was ${spent ? 'left' : 'earned'}.`, `${spent ? 'Dealer margin less expenses' : 'Dealer margin'} each month, in GHS.${parts}`, 50, at => monthBars(doc, { x: X, y: at + 5, w: CW, h: 34, rows: months.map(m => ({ label: m.label, value: m.left, color: m.left < 0 ? INK.red : m === top ? INK.orange : INK.rest })) }), 'meter book and expenses.')
+  byMonth(spent ? 'Margin and expenses by month' : 'Margin by month, with no expenses entered', ['Trading days', 'Litres', 'Margin a litre', 'Dealer margin', 'Expenses', 'Left GHS'], m => [String(m.days), G(m.litres), money(m.margin_rate), G(m.margin), G(m.spent), bold(G(m.left), m.left < 0 ? INK.red : undefined)], [String(f.days), G(t.total_litres), '', G(t.dealer_earnings), G(t.total_expenses), G(t.net_dealer_profit)], 'meter book and expenses.')
   if (f.versus?.bridge) { sub(`What changed since ${f.versus.was}`, 74); shown(bridgeAnswer(f.versus.bridge, f.versus.was), `What was left after expenses over ${f.versus.span}, in GHS.`, 52, at => trail(doc, { x: X, y: at + 4, w: CW, h: 38, steps: f.versus.bridge.steps }), 'the monthly reports of both years.') }
   if (f.expenses.length) {
     sub('Where the margin went', 74)
@@ -52,15 +54,15 @@ export function buildAnnualReport(JsPDF, y, { photo, sample } = {}) {
   // ── 2 ─────────────────────────────────────────────────────────
   section('2', answers[1].ask, answers[1].say)
   if (f.money) {
-    const gaps = f.bankMonths, worst = gaps.reduce((a, m) => (!a || m.banking.gap > a.banking.gap ? m : a), null)
+    const gaps = f.bankMonths, wide = gaps.reduce((a, m) => (!a || m.banking.gap < a.banking.gap ? m : a), null), worst = gaps.reduce((a, m) => (!a || m.banking.gap > a.banking.gap ? m : a), null)
     sub('Month by month', 82)
-    shown(worst.banking.gap > 0.5 ? `The widest gap was in ${word(worst.month)}, ${ghs(worst.banking.gap, 0)}.` : 'No month banked less than it should have.', 'Banked, less what should have been banked, in GHS. Red months are short by more than one day of sales.', 49, at => monthBars(doc, { x: X, y: at + 5, w: CW, h: 29, format: v => signed(v, 0), rows: gaps.map(m => ({ label: m.label, value: -m.banking.gap, color: m.banking.gap > m.banking.one_day ? INK.red : INK.mute })) }), 'sales book, creditor payments and bank deposits.')
+    shown(-wide.banking.gap > Math.max(worst.banking.gap, 2 * wide.banking.one_day) ? `${word(wide.month)} banked ${ghs(-wide.banking.gap, 0)} more than the books explain.` : worst.banking.gap > 0.5 ? `The widest gap was in ${word(worst.month)}, ${ghs(worst.banking.gap, 0)}.` : 'No month banked less than it should have.', 'Banked, less what should have been banked, in GHS. Red months are short by more than one day of sales.', 49, at => monthBars(doc, { x: X, y: at + 5, w: CW, h: 29, format: v => signed(v, 0), rows: gaps.map(m => ({ label: m.label, value: -m.banking.gap, color: m.banking.gap > m.banking.one_day ? INK.red : INK.mute })) }), 'sales book, creditor payments and bank deposits.')
     para('Money from the last days of a month is often banked early in the next one, so a gap can close in the month after it.')
     table('Sales and banking by month, in GHS', [['Month', false], ...['Total sales', 'On credit', 'Creditors paid', 'Should be banked', 'Banked', 'Gap'].map(h => [h, true])], gaps.map(m => { const b = m.banking; return [name(m), G(b.sales), G(b.credit), G(b.payments), G(b.expected), G(b.banked), bold(signed(-b.gap, 0), Math.abs(b.gap) < 0.5 ? undefined : b.gap > b.one_day ? INK.red : undefined)] }),
       { foot: ['Total', ...['sales', 'credit', 'payments', 'expected', 'banked'].map(k => G(sum(gaps, m => m.banking[k]))), signed(-f.money.gap, 0)], pad: 1.3, src: 'sales book, creditor payments and bank deposits. Red gaps are more than one day of sales.' })
   }
   if (f.channels.length) {
-    const all = sum(f.channels, 'amount'), share = (m, k) => { const of = sum(m.channels, 'amount'); return of ? (num(m.channels.find(c => c.key === k)?.amount) / of) * 100 : 0 }, a = f.months[0], b = f.months.at(-1)
+    const all = sum(f.channels, 'amount'), share = (m, k) => { const of = sum(m.channels, 'amount'); return of ? (num(m.channels.find(c => c.key === k)?.amount) / of) * 100 : 0 }, span = f.full.length > 1 ? f.full : f.months, a = span[0], b = span.at(-1)
     sub('How customers paid', 66)
     beside({ answer: `${f.channels[0].label} was ${percent((f.channels[0].amount / all) * 100, 0)} of sales.`, drawn: 'Share of total sales by way of paying.', title: 'Sales by way of paying', parts: few(f.channels.map(c => ({ label: c.label, value: c.amount })), 6), middle: G(all), under: 'GHS',
       heads: [['Method', false], ['GHS', true], ['Share', true], ...(a === b ? [] : [[`${a.label} share`, true], [`${b.label} share`, true]])], rows: f.channels.map(c => [bold(c.label), G(c.amount), percent((c.amount / all) * 100), ...(a === b ? [] : [percent(share(a, c.key)), percent(share(b, c.key))])]), foot: ['Total', G(all), '100.0%', ...(a === b ? [] : ['', ''])], src: 'sales book.' })
@@ -74,7 +76,7 @@ export function buildAnnualReport(JsPDF, y, { photo, sample } = {}) {
     table('Fuel in both tanks over the period, in litres', [['First dip', true], ['Delivered', true], ['Sold', true], ['Should be left', true], ['Last dip', true], ['Difference', true]], [[G(f.fuel.opening), `+${G(f.fuel.received)}`, `−${G(f.fuel.sold)}`, G(f.fuel.opening + f.fuel.received - f.fuel.sold), G(f.fuel.closing), bold(signed(path.gap, 0))]], { src: 'tank dips, deliveries and meter book. Fuel returned to the tank explains part of a difference.' })
     if (f.checked.length) {
       sub('Difference each month', 70)
-      shown(f.reviewed.length ? `${plural(f.reviewed.length, 'month')} went past the limit.` : 'Every month stayed within the limit.', 'Litres that no record explains, above or below the line. Red months are past 0.5% of the litres sold.', 47, at => monthBars(doc, { x: X, y: at + 5, w: CW, h: 28, format: v => signed(v, 0), rows: f.checked.map(m => ({ label: m.label, value: m.stock_check.unexplained, color: m.stock_check.needs_review ? INK.red : INK.mute })) }), 'tank dips, deliveries and meter book.')
+      shown(f.reviewed.length ? `${plural(f.reviewed.length, 'month')} went past the limit.` : 'Every month stayed within the limit.', 'Litres that no record explains, above or below the line. Red months are past what is allowed.', 47, at => monthBars(doc, { x: X, y: at + 5, w: CW, h: 28, format: v => signed(v, 0), rows: f.checked.map(m => ({ label: m.label, value: m.stock_check.unexplained, color: m.stock_check.needs_review ? INK.red : INK.mute })) }), 'tank dips, deliveries and meter book.')
     }
     byMonth('Stock and deliveries by month, in litres', ['Opening', 'Delivered', 'Sold', 'Last dip', 'Not explained', 'Allowed', 'Deliveries', 'Short'], m => [G(m.stock.combined.opening), G(m.stock.combined.received), G(m.stock.combined.sold), G(m.stock.combined.closing), bold(m.stock_check ? signed(m.stock_check.unexplained, 0) : 'n/a', m.stock_check?.needs_review ? INK.red : undefined), m.stock_check ? G(m.stock_check.tolerance) : 'n/a', String(m.deliveries.count), G(m.deliveries.short)],
       ['', G(f.fuel.received), G(f.fuel.sold), '', signed(f.unexplained, 0), G(f.allowed), String(f.deliveries.count), G(f.deliveries.short)], 'tank dips, delivery records and meter book.')
@@ -84,7 +86,7 @@ export function buildAnnualReport(JsPDF, y, { photo, sample } = {}) {
   // ── 4 ─────────────────────────────────────────────────────────
   section('4', answers[3].ask, answers[3].say)
   sub('Busy months and slow months', 76)
-  shown(f.slow ? `${word(f.best.month)} sold ${percent((f.best.perDay / f.slow.perDay - 1) * 100, 0)} more a day than ${word(f.slow.month)}.` : `An average day sold ${litres(f.perDay)}.`, 'Litres for each trading day, by fuel, so months of different lengths compare fairly.', 52, at => { legend(doc, X, at + 1, FUELS); columns(doc, { x: X, y: at + 9, w: CW, h: 34, stacked: true, rows: months.map(m => ({ label: m.label, sxp: m.days ? m.totals.total_sxp_litres / m.days : 0, dxp: m.days ? m.totals.total_dxp_litres / m.days : 0 })) }) }, 'meter book.')
+  shown(f.slow ? `${word(f.best.month)} sold ${percent((f.best.perDay / f.slow.perDay - 1) * 100, 0)} more a day than ${word(f.slow.month)}.` : `An average day sold ${litres(f.perDay)}.`, `Litres for each trading day, by fuel, so months of different lengths compare fairly.${parts}`, 52, at => { legend(doc, X, at + 1, FUELS); columns(doc, { x: X, y: at + 9, w: CW, h: 34, stacked: true, rows: months.map(m => ({ label: m.label, sxp: m.days ? m.totals.total_sxp_litres / m.days : 0, dxp: m.days ? m.totals.total_dxp_litres / m.days : 0 })) }) }, 'meter book.')
   if (f.ranked.length > 3) {
     const half = Math.min(3, Math.floor(f.ranked.length / 2)), row = (m) => [name(m), G(m.perDay), G(m.litres), `${signed((m.perDay / f.perDay - 1) * 100, 0)}%`]
     table(`Best and slowest${f.among || ' months'}`, [['Best', false], ['Litres a day', true], ['Litres', true], ['Against average', true], ['', false], ['Slowest', false], ['Litres a day', true], ['Litres', true], ['Against average', true]], f.ranked.slice(0, half).map((m, n) => [...row(m), '', ...row(f.ranked.at(-1 - n))]), { src: 'meter book.' })
@@ -105,7 +107,7 @@ export function buildAnnualReport(JsPDF, y, { photo, sample } = {}) {
     const owed = f.balances.filter(b => b.value !== null), a = owed[0], b = owed.at(-1)
     sub('Credit that is not paid back', 70)
     if (owed.length > 1) shown(Math.abs(b.value - a.value) < 1 ? 'What creditors owe did not change.' : `Creditors owe ${ghs(Math.abs(b.value - a.value), 0)} ${b.value > a.value ? 'more' : 'less'} than at the end of ${word(months.find(m => m.label === a.label).month)}.`, 'What all creditors together owed at the end of each month, in GHS.', 46, at => monthBars(doc, { x: X, y: at + 5, w: CW, h: 30, rows: f.balances.map(x => ({ ...x, color: x === b ? INK.orange : INK.rest })) }), 'credit sales and creditor payments.')
-    const state = (c) => (!(c.limit > 0) ? status('warn', 'No limit') : c.used === null ? '' : c.used >= 100 ? status('bad', 'Over limit') : c.used >= HIGH_CREDIT ? status('warn', 'Near limit') : status('good', 'Within limit'))
+    const state = (c) => (!(num(c.closing) > 0.5) ? status('good', 'Paid up') : !(c.limit > 0) ? status('warn', 'No limit') : c.used === null ? '' : c.used >= 100 ? status('bad', 'Over limit') : c.used >= HIGH_CREDIT ? status('warn', 'Near limit') : status('good', 'Within limit'))
     table('Each account over the year, in GHS', [['Creditor', false], ['Owed at start', true], ['On credit', true], ['Paid', true], ['Owed at end', true], ['Limit', true], ['Used', true], ['Status', false]], f.creditors.map(c => [bold(c.name), none(c.opening), G(c.credit), G(c.payments), bold(none(c.closing)), c.limit > 0 ? G(c.limit) : 'None', c.used === null ? '' : percent(c.used, 0), state(c)]),
       { foot: ['Total', none(sum(f.creditors, 'opening')), G(sum(f.creditors, 'credit')), G(sum(f.creditors, 'payments')), none(sum(f.creditors, 'closing')), '', '', ''], src: 'credit sales and creditor payments. Used is what was owed at the end as a share of the limit.' })
   } else para('No fuel was sold on credit.')

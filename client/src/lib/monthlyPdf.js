@@ -18,7 +18,7 @@ function workings(r) {
   const fig = Object.fromEntries(R.keyFigures(r).map(f => [f.label, f])), k = (label) => { const f = fig[label]; return [label, f.value, f.note?.replace('sales book, ', ''), f.change] }
   const owing = [...(r.section11_creditor_exposure?.creditors || [])].sort((a, b) => num(b.closing_balance) - num(a.closing_balance))
   return {
-    word, last, owing, k, month: monthName(r.month), before: r.previous_month && monthName(r.previous_month.month).split(' ')[0], perDay: r.comparison?.basis === 'per_day',
+    word, last, owing, k, span: R.spanOf(`${r.month}-01`, last), month: monthName(r.month), before: r.previous_month && monthName(r.previous_month.month).split(' ')[0], perDay: r.comparison?.basis === 'per_day',
     lead: r.insights.daily.length ? `${D.takeaway(r, 'summary')} ${S.marginLine(num(s.dealer_earnings), num(s.total_expenses), num(s.net_dealer_profit))}` : 'No meter readings are entered for this month, so there is little to report yet.',
     top: [['Litres sold', litres(s.total_litres), `${litres(r.insights.avg_daily_litres)} a day`], k('Total sales'), k('Dealer margin'), k(R.netLabel(r))],
     more: [k('Super'), k('Diesel'), k('Banked'), k('Credit sales')],
@@ -35,7 +35,7 @@ export function buildMonthlySummary(JsPDF, r, { sample } = {}) {
   const w = workings(r), kit = startPdf(JsPDF, { station: STATION, period: w.month }), { doc, p, font, rule, para, kpis, table, status } = kit
   const s = r.section5_consolidated, split = r.fuel_revenue_split, e = r.section11_creditor_exposure
   const head = (t, up = 0) => { p.y += 2.5 - up; font(12.5, 'bold'); doc.text(t, X, p.y + 3); p.y += 6.5 }
-  kit.banner('Monthly summary', [`1 to ${dayMonth(w.last)}${r.is_current_month ? ', month not closed' : ''}`, `Prepared ${dayYear(r.generated_on)}`, 'Not audited'])
+  kit.banner('Monthly summary', [`${w.span}${r.is_current_month ? ', month not closed' : ''}`, `Prepared ${dayYear(r.generated_on)}`, 'Not audited'])
   para(w.lead, { size: 11.5, color: INK.text, after: 0 }); kpis(w.top); kpis(w.more)
   if (r.insights.daily.length) {
     head('Litres sold each day'); p.y += 1.5; legend(doc, X, p.y, [...FUELS, ['Weekend', INK.rule]]); p.y += 6
@@ -77,7 +77,7 @@ export function buildMonthlyReport(JsPDF, r, { photo, sample } = {}) {
 
   drawCover(doc, {
     station: STATION, tagline: 'Station performance and accounts', first: 'MONTHLY', when: w.month.toUpperCase(), photo, foot: 'For management use only',
-    notes: [`1 to ${dayMonth(w.last)}${r.is_current_month ? ', month not closed' : ''}`, `Prepared ${dayYear(r.generated_on)}`, ...(sample ? ['Sample: every figure and name is made up'] : [])],
+    notes: [`${w.span}${r.is_current_month ? ', month not closed' : ''}`, `Prepared ${dayYear(r.generated_on)}`, ...(sample ? ['Sample: every figure and name is made up'] : [])],
   })
   doc.addPage() // contents, filled in at the end
 
@@ -93,7 +93,7 @@ export function buildMonthlyReport(JsPDF, r, { photo, sample } = {}) {
   const bridge = S.monthBridge(r)
   if (bridge) {
     sub('What changed it', 74)
-    shown(bridge.biggest ? `${bridge.biggest.label} ${bridge.biggest.value > 0 ? 'added' : 'took away'} the most, ${ghs(Math.abs(bridge.biggest.value), 0)}${bridge.perDay ? ' a day' : ''}.` : 'Nothing changed.', `What was left after expenses, ${w.before} to ${w.word}, in GHS${bridge.perDay ? ' for an average trading day' : ''}.`, 52, y => trail(doc, { x: X, y: y + 4, w: CW, h: 38, steps: bridge.steps }), 'meter book and expenses.')
+    shown(bridge.biggest ? `${bridge.biggest.label} ${bridge.biggest.value > 0 ? 'added' : 'took away'} the most, ${ghs(Math.abs(bridge.biggest.value), 0)}${bridge.perDay ? ' a day' : ''}.` : 'Nothing changed.', `${bridge.earned ? 'Dealer margin' : 'What was left after expenses'}, ${w.before} to ${w.word}, in GHS${bridge.perDay ? ' for an average trading day' : ''}.`, 52, y => trail(doc, { x: X, y: y + 4, w: CW, h: 38, steps: bridge.steps }), bridge.earned ? 'meter book.' : 'meter book and expenses.')
   }
   if (w.compare.length) {
     table(w.perDay ? 'Average trading day, this month and last month' : 'This month and last month', [['Measure', false], [w.word, true], [w.before, true], ['Difference', true], ['Change', true], ['', false]],
@@ -107,6 +107,7 @@ export function buildMonthlyReport(JsPDF, r, { photo, sample } = {}) {
       foot: ['Total', money(sum(spent, 'amount'), 0), '100%', percent(sum(spent, 'ofMargin'), 0), spent.some(x => x.before !== null) ? money(sum(spent, 'before'), 0) : ''], src: `expenses book.${w.before ? ` ${w.before} is the whole month.` : ''}` })
     para(D.expenseNote(r))
   }
+  if (r.comparison?.too_early) para('This part compares the month with the one before it once 5 trading days are entered.')
   if (w.pace) para(w.pace)
 
   // ── 2 ─────────────────────────────────────────────────────────
@@ -176,8 +177,9 @@ export function buildMonthlyReport(JsPDF, r, { photo, sample } = {}) {
     else para('No pump price changed, so price did not drive sales this month.', { after: 2 })
     if (people.length) table('Litres sold by each attendant', [['Attendant', false], ['Days worked', true], ['Super L', true], ['Diesel L', true], ['Total L', true], ['Share', true], ['Litres a day', true]], people.map(a => [bold(a.name), String(a.days), money(a.sxp, 0), money(a.dxp, 0), bold(money(a.litres, 0)), percent(a.share), money(a.perDay, 0)]), { src: 'meter book. The pump and the day affect these figures as well as the person.' })
     if (trend.length > 1) {
-      sub('Over the last months', 66); const total = (t) => t.sxp + t.dxp, now = trend.at(-1), top = trend.reduce((a, b) => (total(b) > total(a) ? b : a))
-      shown(top === now ? `${w.word} is the best month here, at ${litres(total(now))} a trading day.` : `${monthName(top.month).split(' ')[0]} is still the best month here, at ${litres(total(top))} a trading day.`, `Litres for each trading day, ${monthShort(trend[0].month)} to ${monthShort(now.month)}.`, 54, y => { legend(doc, X, y + 1, FUELS); columns(doc, { x: X, y: y + 8, w: CW, h: 36, stacked: true, rows: trend.map(t => ({ label: monthShort(t.month), sxp: t.sxp, dxp: t.dxp })) }) }, 'meter book.')
+      sub('Over the last months', 66); const total = (t) => t.sxp + t.dxp, now = trend.at(-1), few = trend.filter(t => t.days < 20), whole = trend.filter(t => t.days >= 20), top = whole.length ? whole.reduce((a, b) => (total(b) > total(a) ? b : a)) : now
+      const short = few.length ? ` ${and(few.map(t => `${monthShort(t.month)} has only ${plural(t.days, 'day')}`))}.` : ''
+      shown(!whole.length ? `${w.word} sold ${litres(total(now))} a trading day.` : top === now ? `${w.word} is the best month here, at ${litres(total(now))} a trading day.` : `${monthName(top.month).split(' ')[0]} is still the best ${few.length ? 'full ' : ''}month here, at ${litres(total(top))} a trading day.`, `Litres for each trading day, ${monthShort(trend[0].month)} to ${monthShort(now.month)}.${short}`, 54, y => { legend(doc, X, y + 1, FUELS); columns(doc, { x: X, y: y + 8, w: CW, h: 36, stacked: true, rows: trend.map(t => ({ label: monthShort(t.month), sxp: t.sxp, dxp: t.dxp })) }) }, 'meter book.')
     }
     sub('What the books cannot show', 20)
     para('The meters are read once a day, so this report cannot say which hours are busiest or how many customers came. It also cannot say why a day was slow, such as rain, a closed road or a competitor’s price.')
@@ -186,9 +188,9 @@ export function buildMonthlyReport(JsPDF, r, { photo, sample } = {}) {
   // ── 5 ─────────────────────────────────────────────────────────
   section('5', w.answers[4].ask, w.answers[4].say)
   if (tanks.length) {
-    sub('Running out of fuel', 34); const least = [...tanks].filter(t => t.cover !== null).sort((a, b) => a.cover - b.cover)[0]
-    if (least) para(r.is_current_month ? `At the usual pace ${least.name} lasts about ${money(least.cover, 1)} more days without a delivery.` : `At the end of the month ${least.name} had about ${money(least.cover, 1)} days of sales left.`)
-    table('Fuel left in each tank', [['Tank', false], ['Last dip', true], ['Full', true], ['Sold a day', true], ['Days left', true], ['Lowest this month', true], ['Status', false]], tanks.map(t => [bold(`${t.name}, ${t.label}`), litres(t.closing), percent(t.fill * 100, 0), litres(t.perDay), bold(t.cover === null ? 'n/a' : money(t.cover, 1)), `${litres(t.lowest.level)} on ${dayMonth(t.lowest.date)}`, t.cover !== null && t.cover < S.LOW_DAYS ? status('bad', 'Order now') : status('good', 'Enough')]), { src: `tank dips and meter book. Under ${S.LOW_DAYS} days counts as low.` })
+    sub('Running out of fuel', 34); const least = [...tanks].filter(t => t.cover !== null).sort((a, b) => a.cover - b.cover)[0], late = R.behind(r)
+    if (least) para(late ? `The last dip was at the end of ${dayMonth(least.dipped)}, so what is in the tanks today is not known. ${least.name} then had about ${money(least.cover, 1)} days of sales left.` : r.is_current_month ? `At the usual pace ${least.name} lasts about ${money(least.cover, 1)} more days without a delivery.` : `At the end of the month ${least.name} had about ${money(least.cover, 1)} days of sales left.`)
+    table('Fuel left in each tank', [['Tank', false], ['Last dip', true], ['Full', true], ['Sold a day', true], ['Days left', true], ['Lowest this month', true], ['Status', false]], tanks.map(t => [bold(`${t.name}, ${t.label}`), litres(t.closing), percent(t.fill * 100, 0), litres(t.perDay), bold(t.cover === null ? 'n/a' : money(t.cover, 1)), `${litres(t.lowest.level)} on ${dayMonth(t.lowest.date)}`, late ? status('warn', 'Dip again') : t.cover !== null && t.cover < S.LOW_DAYS ? status('bad', 'Order now') : status('good', 'Enough')]), { src: `tank dips and meter book. Under ${S.LOW_DAYS} days counts as low.` })
   }
   const e = r.section11_creditor_exposure
   if (w.owing.length) {
@@ -206,7 +208,7 @@ export function buildMonthlyReport(JsPDF, r, { photo, sample } = {}) {
   const all = R.checks(r), books = D.recordGrid(r)
   if (all.length) {
     sub('Mistakes and gaps in the books', 60); para(D.takeaway(r, 'checks'))
-    if (books.dates.length) shown(books.rows.some(x => x.missing.length) ? 'Some days are missing from the books.' : 'All three books were filled in every day.', 'Green days are filled in. Outlined days are not complete.', 28, y => recordGrid(doc, { x: X, y: y + 1, w: CW, ...books }), 'meter book, sales book and tank dips.')
+    if (books.dates.length) shown(R.behind(r) ? `The books stop at ${dayMonth(w.last)}.` : books.rows.some(x => x.missing.length) ? 'Some days are missing from the books.' : 'All three books were filled in every day.', 'Green days are filled in. Outlined days are not complete.', 28, y => recordGrid(doc, { x: X, y: y + 1, w: CW, ...books }), 'meter book, sales book and tank dips.')
     if (books.rows.some(x => x.missing.length)) para(D.recordNote(r))
     const WORDS = { good: 'Passed', warn: 'To look at', bad: 'To correct', info: 'Note' }
     table('Result of each check', [['Status', false], ['Check', false, 4], ['Detail', false, 6]], all.map(c => [status(c.tone, WORDS[c.tone]), bold(c.title), c.text]), { src: 'checks run on every meter reading and sales book entry in the period.' })
@@ -236,7 +238,7 @@ export function buildMonthlyReport(JsPDF, r, { photo, sample } = {}) {
   section('B', 'Terms and methods', 'What the words in this report mean, and how the figures are worked out.')
   terms(kit, r.dealer_margin_per_litre)
 
-  kit.contents(`Prepared for the station owner and management. Money is in Ghana cedis (GHS) and fuel in litres (L). This report covers 1 to ${dayMonth(w.last)} ${r.month.slice(0, 4)}, ${plural(i.trading_days, 'trading day')}. It is made from the station's own books: meters, sales, banking, credit, expenses, tank dips and deliveries. The figures have not been audited.${w.perDay && w.compare.length ? ` ${and([w.word, w.before])} are compared per trading day, because they have different numbers of days.` : ''} Shares may not add up to exactly 100% because of rounding.`)
+  kit.contents(`Prepared for the station owner and management. Money is in Ghana cedis (GHS) and fuel in litres (L). This report covers ${w.span} ${r.month.slice(0, 4)}, ${plural(i.trading_days, 'trading day')}. It is made from the station's own books: meters, sales, banking, credit, expenses, tank dips and deliveries. The figures have not been audited.${w.perDay && w.compare.length ? ` ${and([w.word, w.before])} are compared per trading day, because they have different numbers of days.` : ''} Shares may not add up to exactly 100% because of rounding.`)
   return kit.finish({ name: 'Monthly report', from: 2, note: `${sample ? 'Sample with made-up figures. ' : ''}For management use only.` })
 }
 
@@ -246,7 +248,7 @@ export function terms({ table, sub, para, need, doc, p }, rate) {
     ['Trading day', 'A day on which the meters show fuel was sold.'], ['Total sales', 'All money in the sales book: cash, mobile money, cards, coupons, credit and other income.'],
     ['Pump sales', 'Litres through the meters times the pump price, less fuel returned to the tank.'], ['Dealer margin', `What the station earns on fuel: litres sold times ${rate ? `GHS ${money(rate)}` : 'the margin rate of the month'}.`],
     ['Margin after expenses', 'Dealer margin less the expenses entered for the period.'], ['Should be banked', 'Total sales, less credit sales, plus what creditors paid.'], ['Dip', 'The litres measured in a tank at closing.'],
-    ['Dip difference', 'The dip less what the tank should hold: opening stock plus deliveries less litres sold.'], ['Allowed stock difference', '0.5% of the litres sold.'], ['Waybill', 'The document that states how many litres a tanker was loaded with.'],
+    ['Dip difference', 'The dip less what the tank should hold: opening stock plus deliveries less litres sold.'], ['Allowed stock difference', '0.5% of the litres sold, and never less than 50 L for each tank.'], ['Waybill', 'The document that states how many litres a tanker was loaded with.'],
     ['Limit used', 'What a creditor owes as a share of the credit limit.'], ['Days unpaid', 'What a creditor owes divided by an average day of credit.'], ['Super, SXP', 'Super petrol, kept in Tank A.'], ['Diesel, DXP', 'Diesel, kept in Tank B.'],
   ].map(([a, t]) => [bold(a), t]))
   sub('How to read the charts', 30)

@@ -10,6 +10,8 @@ import Rolling from '../components/Rolling'
 import { TONE_ICON } from '../lib/tones'
 import { addDays, dayLong, dayMonth, dayShort, dayYear, monthName, today } from '../lib/dates'
 import { ghs, litres, money, num, percent, SALES_TOLERANCE, sum } from '../lib/format'
+import { spanOf } from '../lib/report'
+import { BIG_DEBT } from '../lib/reportStory'
 
 const BOOKS = [
   { key: 'meter', label: 'Meter book', path: '/meter' },
@@ -45,7 +47,7 @@ function Top({ data: d }) {
   const { latest, month: m, daily, station } = d, p = m.previous
   const peers = latest ? daily.filter(x => x.date < latest.date && weekday(x.date) === weekday(latest.date)) : []
   const usual = (of) => (peers.length > 1 ? sum(peers, of) / peers.length : null)
-  const day = latest && WEEKDAYS[weekday(latest.date)], ahead = p?.revenue > 0 ? ((m.revenue - p.revenue) / p.revenue) * 100 : null
+  const day = latest && WEEKDAYS[weekday(latest.date)], ahead = m.days >= 5 && p?.revenue > 0 ? ((m.revenue - p.revenue) / p.revenue) * 100 : null
   return (
     <div className="kpis">
       <Kpi icon={Money} tone="" title="Sales" value={latest?.revenue ?? 0} unit="GHS" usual={usual(x => x.revenue)} day={day} />
@@ -76,11 +78,14 @@ function LitresEachDay({ data: d }) {
 // The surface while the tank settles: three swells, wider than the tank so they can travel.
 const WAVE = (y) => `M0,${y}${'q32.5,-9 65,0t65,0'.repeat(3)}V${y + 1}H0Z`
 
+// A dip is written up the next morning. Two days without one and nobody knows the level.
+const isOld = (tank) => !!tank.dip_date && addDays(tank.dip_date, 2) < today()
+
 // A tank filled to the last dip, and how long that lasts.
 function Tank({ tank, price }) {
   const id = useId(), H = 140, fuel = tank.fuel_type === 'SXP' ? 'Super' : 'Diesel'
   const share = tank.level === null ? 0 : Math.min(tank.level / tank.capacity, 1), top = H * (1 - share)
-  const low = tank.days_left !== null && tank.days_left < 3, days = tank.days_left === null ? null : tank.days_left < 10 ? tank.days_left.toFixed(1) : Math.round(tank.days_left)
+  const old = isOld(tank), low = !old && tank.days_left !== null && tank.days_left < 3, days = tank.days_left === null ? null : tank.days_left < 10 ? tank.days_left.toFixed(1) : Math.round(tank.days_left)
   const off = Math.abs(num(tank.variance)) >= 0.5
   return (
     <div className="tank">
@@ -99,9 +104,9 @@ function Tank({ tank, price }) {
       <div>
         <h3>{fuel}{price ? `, ${money(price.price)} a litre` : ''}</h3>
         {tank.level === null ? <p>No dip recorded yet</p> : (<>
-          <strong>{days === null ? 'No sales yet' : `${days} days`}</strong>
-          {tank.runs_out_on && <p className={low ? 'is-low' : ''}>{low ? 'Order now, runs out' : 'Lasts until'} {dayLong(tank.runs_out_on)}</p>}
-          <p>{litres(tank.level)} at the last dip{off ? <>, <Link to="/tank-stock">{litres(Math.abs(tank.variance))} {tank.variance < 0 ? 'short' : 'over'}</Link></> : ''}</p>
+          <strong>{old ? 'Dip again' : days === null ? 'No sales yet' : `${days} days`}</strong>
+          {!old && tank.runs_out_on && <p className={low ? 'is-low' : ''}>{low ? 'Order now, runs out' : 'Lasts until'} {dayLong(tank.runs_out_on)}</p>}
+          <p>{litres(tank.level)} at the last dip{old ? `, ${dayMonth(tank.dip_date)}` : ''}{off ? <>, <Link to="/tank-stock">{litres(Math.abs(tank.variance))} {tank.variance < 0 ? 'short' : 'over'}</Link></> : ''}</p>
           <p>{tank.last_delivery ? `Last delivery ${litres(tank.last_delivery.litres)}, ${dayMonth(tank.last_delivery.date)}` : 'No delivery in 60 days'}</p>
         </>)}
       </div>
@@ -180,17 +185,22 @@ function buildAttention(d) {
   d.certificates.forEach(c => out.push({ tone: c.days_left < 0 ? 'bad' : 'warn', to: '/compliance', title: c.name,
     text: c.days_left < 0 ? `Expired ${dayYear(c.expiry_date)}. Renew it now.` : `Expires ${dayYear(c.expiry_date)}, in ${c.days_left} day${c.days_left === 1 ? '' : 's'}.` }))
   d.tanks.forEach(t => {
-    if (t.days_left !== null && t.days_left < 3) out.push({ tone: t.days_left < 1.5 ? 'bad' : 'warn', to: '/deliveries', title: `${t.label} needs a delivery`, text: `${litres(t.level)} left, about ${t.days_left.toFixed(1)} days at the current pace.` })
+    if (!isOld(t) && t.days_left !== null && t.days_left < 3) out.push({ tone: t.days_left < 1.5 ? 'bad' : 'warn', to: '/deliveries', title: `${t.label} needs a delivery`, text: `${litres(t.level)} left, about ${t.days_left.toFixed(1)} days at the current pace.` })
     if (t.variance !== null && Math.abs(t.variance) > 50) out.push({ tone: 'warn', to: '/tank-stock', title: `${t.label} dip is ${t.variance < 0 ? 'short' : 'over'}`, text: `${money(Math.abs(t.variance))} L ${t.variance < 0 ? 'less' : 'more'} than the meters explain, on ${dayShort(t.dip_date)}.` })
   })
   // Three or more of a kind share one line, so a long list never hides a tank that is running low.
   const few = (list, tone, one, many) => (list.length > 2
     ? out.push({ tone, to: '/creditors', title: `${list.length} creditors ${many}`, text: `${list.slice(0, 2).map(c => c.name).join(', ')} and ${list.length - 2} more.` })
     : list.forEach(c => out.push({ tone, to: '/creditors', title: `${c.name} ${one}`, text: c.limit > 0 ? `Owes ${ghs(c.balance)} of ${ghs(c.limit, 0)}.` : `Owes ${ghs(c.balance)}. Set a limit so you are warned in time.` })))
+  const lateFrom = d.latest && addDays(d.latest.date, 1), lateTo = addDays(d.today, -1), late = d.latest ? (Date.parse(lateTo) - Date.parse(lateFrom)) / 864e5 + 1 : 0
+  if (late > 1) out.push({ tone: 'bad', to: `/meter?date=${addDays(lateFrom, 1)}`, title: `The books are ${late} days behind`, text: `Nothing is entered for ${spanOf(lateFrom, lateTo)}. Start with the meter book.` })
+  const perDay = d.daily.length ? sum(d.daily, 'revenue') / d.daily.length : 0, big = d.creditors.filter(c => c.limit <= 0 && perDay > 0 && c.balance >= BIG_DEBT * perDay)
+  if (big.length > 2) few(big, 'bad', '', 'owe a lot with no credit limit')
+  else big.forEach(c => out.push({ tone: 'bad', to: '/creditors', title: `${c.name} owes ${ghs(c.balance, 0)}`, text: `That is about ${Math.round(c.balance / perDay)} days of sales, with no credit limit.` }))
   const limited = d.creditors.filter(c => c.limit > 0).sort((x, y) => y.balance / y.limit - x.balance / x.limit)
   few(limited.filter(c => c.balance >= c.limit), 'bad', 'is over the credit limit', 'are over the credit limit')
   few(limited.filter(c => c.balance < c.limit && c.balance / c.limit >= 0.8), 'warn', 'is near the credit limit', 'are near the credit limit')
-  few(d.creditors.filter(c => c.limit <= 0), 'warn', 'has no credit limit', 'have no credit limit')
+  few(d.creditors.filter(c => c.limit <= 0 && !big.includes(c)), 'warn', 'has no credit limit', 'have no credit limit')
   const gap = d.latest_sales_check
   if (gap && Math.abs(gap.variance) > SALES_TOLERANCE) out.push({ tone: 'warn', to: `/sales?date=${gap.entry_date}`, title: `Sales book is ${gap.variance < 0 ? 'short' : 'over'}`, text: `${ghs(Math.abs(gap.variance))} ${gap.variance < 0 ? 'less' : 'more'} than the meters on the entry for ${dayShort(gap.entry_date)}.` })
   if (!d.latest) out.push({ tone: 'info', to: '/meter', title: 'Start with the meter book', text: 'The first readings fill in this page.' })
@@ -251,7 +261,7 @@ export default function Dashboard() {
               <Sheet title={`${monthName(m.month).split(' ')[0]}’s money`} note={`${m.days} trading day${m.days === 1 ? '' : 's'} so far`}>
                 <dl className="figures">
                   <div><dt>Dealer margin</dt><dd>{ghs(m.earnings, 0)}</dd><small>{money(d.station.margin)} per litre</small></div>
-                  <div><dt>After expenses</dt><dd className={net < 0 ? 'is-down' : ''}>{ghs(net, 0)}</dd><small>{num(m.expenses) > 0 ? `${ghs(m.expenses, 0)} spent` : 'No expenses entered yet'}</small></div>
+                  <div><dt>{num(m.expenses) > 0 ? 'After expenses' : 'Before expenses'}</dt><dd className={net < 0 ? 'is-down' : ''}>{ghs(net, 0)}</dd><small>{num(m.expenses) > 0 ? `${ghs(m.expenses, 0)} spent` : 'No expenses entered yet'}</small></div>
                   <div><dt>Banked</dt><dd>{ghs(m.banked, 0)}</dd><small>{m.revenue > 0 ? `${percent((m.banked / m.revenue) * 100, 0)} of fuel sales` : 'All channels'}</small></div>
                 </dl>
               </Sheet>

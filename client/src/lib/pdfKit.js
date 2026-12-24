@@ -132,6 +132,7 @@ export function startPdf(JsPDF, { station, period }) {
     const total = sum(parts, 'value') || 1, hole = radius * 0.58
     const at = (a, d) => [cx + d * Math.sin(a), cy - d * Math.cos(a)]
     let from = 0
+    const named = [] // where shares are written, so two thin slices never print over each other
     parts.forEach((p, n) => {
       const sweep = (p.value / total) * Math.PI * 2, to = from + sweep, steps = Math.max(Math.ceil(sweep / (Math.PI / 6)), 1), path = []
       const arc = (a0, a1, d) => { const k = (4 / 3) * Math.tan((a1 - a0) / 4) * d; const [x0, y0] = at(a0, d), [x1, y1] = at(a1, d); path.push([k * Math.cos(a0), k * Math.sin(a0), x1 - x0 - k * Math.cos(a1), y1 - y0 - k * Math.sin(a1), x1 - x0, y1 - y0]) }
@@ -142,7 +143,7 @@ export function startPdf(JsPDF, { station, period }) {
       doc.setFillColor(...shade(n, colors)); doc.setDrawColor(...INK.white); doc.setLineWidth(0.5); doc.lines(path, sx, sy, [1, 1], 'FD', true)
       const mid = (from + to) / 2, share = percent((p.value / total) * 100, 0)
       const [lx, ly] = at(mid, radius + 3.2), right = Math.sin(mid) >= 0
-      if (p.value / total >= 0.015) { font(7.5, 'bold'); doc.text(share, lx, ly + 1 + (Math.abs(Math.sin(mid)) < 0.35 ? -Math.cos(mid) * 1 : 0), { align: Math.abs(Math.sin(mid)) < 0.2 ? 'center' : right ? 'left' : 'right' }) }
+      if (p.value / total >= 0.015 && !named.some(([a, b]) => Math.abs(a - lx) < 5 && Math.abs(b - ly) < 3)) { named.push([lx, ly]); font(7.5, 'bold'); doc.text(share, lx, ly + 1 + (Math.abs(Math.sin(mid)) < 0.35 ? -Math.cos(mid) * 1 : 0), { align: Math.abs(Math.sin(mid)) < 0.2 ? 'center' : right ? 'left' : 'right' }) }
       from = to
     })
     if (middle) { fit(middle, 10.5, 'bold', INK.text, hole * 1.75); doc.text(middle, cx, cy + 0.6, { align: 'center' }); font(7, 'normal', INK.soft); doc.text(under || '', cx, cy + 4.4, { align: 'center' }) }

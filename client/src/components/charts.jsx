@@ -226,7 +226,7 @@ export function Skyline({ days, slots, marks = [], height = 150 }) {
   return (
     <Frame height={height} label={`Litres sold each day, highest ${money(max, 0)}`} legend={<Legend items={[['Super', COLOR.sxp], ['Diesel', COLOR.dxp]]} />}>
       {(w, setTip) => {
-        const top = 24, bottom = 20, y = (v) => height - bottom - (v / max) * (height - top - bottom), step = w / slots.length, bw = step * 0.78, every = Math.ceil(24 / step)
+        const top = 24, bottom = 20, y = (v) => height - bottom - (v / max) * (height - top - bottom), step = w / slots.length, bw = Math.min(step * 0.78, 44), every = Math.ceil(24 / step)
         return slots.map((date, i) => {
           const d = by[date], x = step * i + (step - bw) / 2, cx = step * (i + 0.5)
           const price = marks.find(m => m.date === date)
@@ -236,7 +236,7 @@ export function Skyline({ days, slots, marks = [], height = 150 }) {
               {d && d.sxp > 0 && <rect x={x} y={y(d.sxp)} width={bw} height={y(0) - y(d.sxp)} fill={COLOR.sxp} />}
               {d && d.dxp > 0 && <path d={capped(x, y(d.litres), bw, Math.max(y(d.sxp) - y(d.litres) - (d.sxp > 0 ? 2 : 0), 1))} fill={COLOR.dxp} />}
               </g>
-              {d && d === best && <text className="strong late" x={Math.min(Math.max(cx, 44), w - 44)} y={y(d.litres) - 8} textAnchor="middle">Best, {money(d.litres, 0)} L</text>}
+              {days.length > 2 && d && d === best && <text className="strong late" x={Math.min(Math.max(cx, 44), w - 44)} y={y(d.litres) - 8} textAnchor="middle">Best, {money(d.litres, 0)} L</text>}
               {i % every === 0 && <text x={cx} y={height - 4} textAnchor="middle">{parseInt(date.slice(8), 10)}</text>}
               <rect className="hit" x={step * i} y={0} width={step} height={height - bottom}
                 onPointerEnter={() => setTip({ x: cx, y: d ? y(d.litres) : y(0), title: dayShort(date), rows: d ? [['Litres', fmtLitres(d.litres)], ['Pump sales', `GHS ${money(d.revenue, 0)}`], ...(price ? [['New price', price.label]] : [])] : [['No reading', '']] })} />
